@@ -258,6 +258,10 @@ def send_contact_buttons(to_phone: str) -> bool:
     })
 
 
+def order_product(order: dict) -> str:
+    return order.get("product") or "סולר תחבורה"
+
+
 def order_details(order: dict, idx: int = None, total: int = None) -> str:
     """פרטי ההזמנה כפי שהנהג מקבל אותם."""
     o = order
@@ -274,6 +278,7 @@ def order_details(order: dict, idx: int = None, total: int = None) -> str:
         f"👥 לקוח: {o['customer_name']}\n"
         f"📍 כתובת: {o['site_address']}"
         f"{contact_str}\n"
+        f"🛢️ מוצר: {order_product(o)}\n"
         f"⛽ כמות: {o['quantity']} ליטר"
         f"{extras_str}\n"
         f"🕐 שעה: {o.get('delivery_time') or '—'}"

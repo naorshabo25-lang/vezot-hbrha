@@ -12,7 +12,7 @@ from whatsapp import (send_whatsapp_message, send_quantity_list, send_area_list,
                       send_time_list, send_date_list, send_site_list,
                       download_whatsapp_media, send_order_confirmation_card,
                       send_contact_buttons, time_greeting,
-                      send_whatsapp_document, send_schedule_copy)
+                      send_whatsapp_document, send_schedule_copy, order_product)
 from scheduler import start_scheduler, reschedule, reschedule_admin
 from personal_assistant import handle_personal_assistant_message
 import order_links
@@ -287,7 +287,7 @@ def _send_order_immediate(driver: dict, order_info: dict) -> dict:
         f"📋 *הזמנה מיידית — {date_label}*\n\n"
         f"👥 {order_info['customer_name']}\n"
         f"📍 {order_info['site_address']}\n"
-        f"⛽ {order_info['quantity']} ליטר"
+        f"⛽ {order_info['quantity']} ליטר {order_product(order_info)}"
         + contact_line
     )
 
@@ -304,7 +304,7 @@ def _send_order_immediate(driver: dict, order_info: dict) -> dict:
                 f"📦 *הזמנה מיידית — {date_label}*\n\n"
                 f"👥 *{order_info['customer_name']}*\n"
                 f"📍 {order_info['site_address']}\n"
-                f"⛽ {order_info['quantity']} ליטר"
+                f"⛽ {order_info['quantity']} ליטר {order_product(order_info)}"
                 + contact_line +
                 f"\n🚛 נהג: {driver['name']}\n\n"
                 f"✅ נשלחה לנהג"
@@ -402,7 +402,7 @@ async def receive_message(request: Request):
                             _ln_a.append(
                                 f"{_i_a}. *{_oo_a['customer_name']}*\n"
                                 f"   📍 {_oo_a['site_address']}\n"
-                                f"   ⛽ {_oo_a['quantity']} ליטר"
+                                f"   ⛽ {_oo_a['quantity']} ליטר {order_product(_oo_a)}"
                                 + (f"  🕐 {_oo_a['delivery_time']}" if _oo_a.get('delivery_time') else "")
                             )
                         send_whatsapp_message(_tp_a, _hdr_a + "\n".join(_ln_a))
@@ -475,6 +475,10 @@ async def receive_message(request: Request):
                     if _drv:
                         _tgt2 = (_ddate.today() + _dtd(days=1)).isoformat()
                         _approved_date = _sett_drv.get("schedule_approved_date", "")
+                        _today2 = _ddate.today().isoformat()
+                        _is_today = _approved_date == _today2
+                        if _is_today:
+                            _tgt2 = _today2  # מחר עוד לא אושר — שולחים מה שנשאר מהיום
                         if _approved_date != _tgt2:
                             # הסידור טרם אושר — אל תשלח
                             send_whatsapp_message(phone, "⏳ הסידור טרם אושר על ידי המנהל.\nתקבל הודעה ברגע שיאושר.")
@@ -484,8 +488,11 @@ async def receive_message(request: Request):
                                 "SELECT * FROM orders WHERE driver_id=? AND order_date=? ORDER BY sort_order, delivery_time, created_at",
                                 (_drv["id"], _tgt2)
                             ).fetchall()]
+                        if _is_today:
+                            _dorders = [o for o in _dorders if o["status"] not in ("הושלם", "בוטל")]
                         if not _dorders:
-                            send_whatsapp_message(phone, f"📋 אין לך הזמנות למחר ({_tgt2}) 👍")
+                            send_whatsapp_message(phone, f"📋 אין לך הזמנות פתוחות להיום ({_tgt2}) 👍" if _is_today
+                                                  else f"📋 אין לך הזמנות למחר ({_tgt2}) 👍")
                         else:
                             _hdr = f"📋 *הסידור שלך — {_tgt2}*\n{len(_dorders)} הזמנות:\n"
                             _ln2 = []
@@ -493,7 +500,7 @@ async def receive_message(request: Request):
                                 _ln2.append(
                                     f"{_i2}. *{_o2['customer_name']}*\n"
                                     f"   📍 {_o2['site_address']}\n"
-                                    f"   ⛽ {_o2['quantity']} ליטר"
+                                    f"   ⛽ {_o2['quantity']} ליטר {order_product(_o2)}"
                                     + (f"  🕐 {_o2['delivery_time']}" if _o2.get('delivery_time') else "")
                                 )
                             send_whatsapp_message(phone, _hdr + "\n".join(_ln2))
@@ -1724,11 +1731,11 @@ async def add_order_manual(request: Request):
     result = {"ok": True}
     if send_now:
         if driver:
-            sent = _send_order_immediate(driver, {
+            sent = _send_order_immediate(dict(driver), {
                 "customer_name": body["customer_name"], "site_address": body["site_address"],
                 "quantity": body["quantity"], "order_date": order_date,
                 "contact_name": body.get("contact_name", ""),
-                "contact_phone": body.get("contact_phone", ""),
+                "contact_phone": body.get("contact_phone", ""), "product": product,
             })
             result["sent"] = sent
         else:
@@ -3111,7 +3118,7 @@ async def send_daily_schedule(request: Request):
             lines.append(
                 f"{i}. *{o['customer_name']}*\n"
                 f"   📍 {o['site_address']}\n"
-                f"   ⛽ {o['quantity']} ליטר"
+                f"   ⛽ {o['quantity']} ליטר {order_product(o)}"
                 + (f"  🕐 {o['delivery_time']}" if o.get('delivery_time') else "")
                 + (f"\n   👤 {o['contact_name']}" + (f" · {o['contact_phone']}" if o.get('contact_phone') else "") if o.get('contact_name') else "")
             )
@@ -3149,6 +3156,9 @@ async def send_daily_schedule(request: Request):
             "reason": None if ok else "שגיאת וואטסאפ — בדוק מספר טלפון"
         })
         print(f"[Schedule] {driver_name} ({phone_display}): {'✓' if ok else '✗'} | כרטיסים: {'✓' if not cards_failed else f'✗ {len(cards_failed)} נכשלו'}")
+
+    with get_db() as conn:
+        conn.execute("INSERT OR REPLACE INTO settings (key,value) VALUES ('schedule_approved_date',?)", (target_date,))
 
     if not send_schedule_copy(admin_phone, by_driver, target_date):
         send_whatsapp_message(admin_phone, "⚠️ לא הצלחתי לשלוח לך חלק מהעתקי ההזמנות של הנהגים.")

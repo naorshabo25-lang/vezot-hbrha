@@ -2,7 +2,7 @@ import os
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from database import get_db
-from whatsapp import send_daily_question, send_whatsapp_message, send_order_card, time_greeting
+from whatsapp import send_daily_question, send_whatsapp_message, send_order_card, order_product, time_greeting
 
 scheduler = BackgroundScheduler(timezone="Asia/Jerusalem")
 
@@ -139,7 +139,7 @@ def send_midday_reminders():
             f"יש לך {len(orders)} הזמנות שטרם סומנו כבוצעו:\n\n"
         )
         for i, o in enumerate(orders, 1):
-            msg += f"{i}. *{o['customer_name']}*\n   📍 {o['site_address']} — {o['quantity']} ליטר\n"
+            msg += f"{i}. *{o['customer_name']}*\n   📍 {o['site_address']} — {o['quantity']} ליטר {order_product(o)}\n"
         msg += "\nנא לסמן ביצוע ולעדכן פרטים 📋"
         send_whatsapp_message(phone, msg)
         # שלח מחדש את כפתורי הביצוע
