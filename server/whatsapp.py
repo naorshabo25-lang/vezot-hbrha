@@ -258,8 +258,8 @@ def send_contact_buttons(to_phone: str) -> bool:
     })
 
 
-def send_order_card(to_phone: str, order: dict, idx: int = None, total: int = None) -> bool:
-    """שולח פרטי הזמנה עם כפתור ביצוע לנהג."""
+def order_details(order: dict, idx: int = None, total: int = None) -> str:
+    """פרטי ההזמנה כפי שהנהג מקבל אותם."""
     o = order
     contact_str = ""
     if o.get('contact_name'):
@@ -269,7 +269,7 @@ def send_order_card(to_phone: str, order: dict, idx: int = None, total: int = No
     num_str = f"[{idx}/{total}] " if idx is not None else ""
     extras_str = f"\n➕ {o['extras']}" if o.get('extras') else ""
 
-    body = (
+    return (
         f"📦 {num_str}הזמנה #{o['id']}\n"
         f"👥 לקוח: {o['customer_name']}\n"
         f"📍 כתובת: {o['site_address']}"
@@ -278,6 +278,29 @@ def send_order_card(to_phone: str, order: dict, idx: int = None, total: int = No
         f"{extras_str}\n"
         f"🕐 שעה: {o.get('delivery_time') or '—'}"
     )
+
+
+def send_schedule_copy(to_phone: str, by_driver: dict, date_label: str) -> bool:
+    """שולח למנהל העתק של הזמנות הנהגים, הודעה לכל נהג, בלי כפתורים — להעברה לנהג."""
+    limit = 3800  # וואטסאפ מגביל הודעת טקסט ל-4096 תווים
+    all_ok = True
+    for driver_name, orders in by_driver.items():
+        header = f"🚛 *{driver_name}* — {date_label} ({len(orders)} הזמנות)"
+        text = header
+        for i, o in enumerate(orders, 1):
+            part = order_details(o, i, len(orders))
+            if len(text) + len(part) + 2 > limit and text != header:
+                all_ok = send_whatsapp_message(to_phone, text) and all_ok
+                text = f"{header} — המשך"
+            text += f"\n\n{part}"
+        all_ok = send_whatsapp_message(to_phone, text) and all_ok
+    return all_ok
+
+
+def send_order_card(to_phone: str, order: dict, idx: int = None, total: int = None) -> bool:
+    """שולח פרטי הזמנה עם כפתור ביצוע לנהג."""
+    o = order
+    body = order_details(o, idx, total)
     return _post(to_phone, {
         "messaging_product": "whatsapp",
         "to": to_phone,

@@ -12,7 +12,7 @@ from whatsapp import (send_whatsapp_message, send_quantity_list, send_area_list,
                       send_time_list, send_date_list, send_site_list,
                       download_whatsapp_media, send_order_confirmation_card,
                       send_contact_buttons, time_greeting,
-                      send_whatsapp_document)
+                      send_whatsapp_document, send_schedule_copy)
 from scheduler import start_scheduler, reschedule, reschedule_admin
 from personal_assistant import handle_personal_assistant_message
 import order_links
@@ -422,6 +422,8 @@ async def receive_message(request: Request):
                             (_tgt_a,)
                         )
                     send_whatsapp_message(phone, f"✅ סידור נשלח ל-{_sent_a} נהגים ({_tgt_a})")
+                    if not send_schedule_copy(phone, _by_d_a, _tgt_a):
+                        send_whatsapp_message(phone, "⚠️ לא הצלחתי לשלוח לך חלק מהעתקי ההזמנות של הנהגים.")
                     return JSONResponse({"status": "ok"})
 
             if _raw_text in ("סידור", "שלח סידור", "schedule"):
@@ -3147,6 +3149,9 @@ async def send_daily_schedule(request: Request):
             "reason": None if ok else "שגיאת וואטסאפ — בדוק מספר טלפון"
         })
         print(f"[Schedule] {driver_name} ({phone_display}): {'✓' if ok else '✗'} | כרטיסים: {'✓' if not cards_failed else f'✗ {len(cards_failed)} נכשלו'}")
+
+    if not send_schedule_copy(admin_phone, by_driver, target_date):
+        send_whatsapp_message(admin_phone, "⚠️ לא הצלחתי לשלוח לך חלק מהעתקי ההזמנות של הנהגים.")
 
     return {"ok": True, "orders_sent": len(orders), "drivers": driver_results}
 
