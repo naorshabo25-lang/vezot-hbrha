@@ -2,6 +2,7 @@ import re
 from datetime import datetime
 
 from database import get_db
+from order_links import handle_link_command
 from reminders import format_when, now_il, parse_reminder
 
 
@@ -120,8 +121,14 @@ def handle_personal_assistant_message(phone: str, text: str) -> str | None:
             "• תזכורות — הצגת משימות פתוחות\n"
             "• הערות — הצגת 10 ההערות האחרונות\n"
             "• בוצע 3 — סימון משימה כהושלמה\n"
+            "• קישור <שם לקוח> — קישור הזמנה אישי ללקוח קבוע\n"
+            "• קישור — קישור ללקוח מזדמן\n"
             "• הצעת מחיר — יצירת PDF ושליחתו אליך בלבד"
         )
+
+    link_reply = handle_link_command(message)
+    if link_reply is not None:
+        return link_reply
 
     if command in {
         "משימות",

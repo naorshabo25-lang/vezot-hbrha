@@ -15,6 +15,7 @@ from whatsapp import (send_whatsapp_message, send_quantity_list, send_area_list,
                       send_whatsapp_document)
 from scheduler import start_scheduler, reschedule, reschedule_admin
 from personal_assistant import handle_personal_assistant_message
+import order_links
 from quote_assistant import (
     cleanup_quote_pdf,
     handle_quote_message,
@@ -1374,6 +1375,9 @@ def delete_quote(qid: int):
         (QUOTES_DIR / row["file_name"]).unlink(missing_ok=True)
     return {"ok": True}
 
+
+order_links.notify_new_order = _notify_admin_new_order
+app.include_router(order_links.router)
 
 # ── Order Form ────────────────────────────────────────────────────────────────
 

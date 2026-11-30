@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import OrderLinkButton from './OrderLinkButton';
 
 const API = (window.location.port === '5173' || window.location.port === '5174') ? `http://${window.location.hostname}:8000` : '';
 
@@ -1302,6 +1303,7 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
                     style={{ background: sentMsgId === selectedCustomer.id ? '#f0fdf4' : '#fefce8', color: sentMsgId === selectedCustomer.id ? '#16a34a' : '#ca8a04', border: '1px solid ' + (sentMsgId === selectedCustomer.id ? '#bbf7d0' : '#fde68a') }}>
                     {sentMsgId === selectedCustomer.id ? '✓ נשלח!' : sendingMsgId === selectedCustomer.id ? '⏳...' : '📨 שלח הזמנה'}
                   </Btn>
+                  {selectedCustomer.customer_type !== 'חורף' && <OrderLinkButton key={selectedCustomer.id} customerId={selectedCustomer.id} />}
                   <Btn variant="cyan" onClick={() => startEdit(selectedCustomer)}>✎ עריכה</Btn>
                   {deleteConfirmId === selectedCustomer.id ? (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#fff5f5', border: '1px solid #fecaca', borderRadius: 8, padding: '5px 10px' }}>
