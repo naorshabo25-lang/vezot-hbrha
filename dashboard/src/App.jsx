@@ -15,6 +15,7 @@ import HashavshevotTab from './components/HashavshevotTab';
 import WinterCustomersTab from './components/WinterCustomersTab';
 import TasksTab from './components/TasksTab';
 import QuotesTab from './components/QuotesTab';
+import InstallButton from './components/InstallButton';
 
 const MIGRATION_V = 'workPlanMigration_v4';
 if (!localStorage.getItem(MIGRATION_V)) {
@@ -291,7 +292,7 @@ export default function App() {
             );
             return <iframe src={`${ordersUrl}?v=${Date.now()}`} style={{ width: '100%', height: '100vh', border: 'none', display: 'block' }} title="מערכת ניהול" />;
           })()}
-          {tab === 'tasks' && <TasksTab />}
+          {tab === 'tasks' && <><TasksTab /><InstallButton /></>}
           {tab === 'quotes' && <QuotesTab />}
           {tab === 'customers' && (
             <CustomerOrdersTab onChange={handleWorkPlanChange} workPlanData={workPlanData} />
