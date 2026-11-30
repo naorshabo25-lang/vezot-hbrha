@@ -244,6 +244,13 @@ def init_db():
             pass
         # קישורים חד-פעמיים ללקוחות מזדמנים (נשלחים אחרי סגירת עסקה טלפונית)
         conn.executescript("""
+            CREATE TABLE IF NOT EXISTS customer_past_sites (
+                customer_id INTEGER NOT NULL,
+                address     TEXT NOT NULL,
+                driver_id   INTEGER DEFAULT NULL,
+                last_date   TEXT NOT NULL,
+                PRIMARY KEY (customer_id, address)
+            );
             CREATE TABLE IF NOT EXISTS customer_links (
                 token       TEXT PRIMARY KEY,
                 label       TEXT DEFAULT '',

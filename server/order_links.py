@@ -1,4 +1,5 @@
 """קישור הזמנה אישי וקבוע ללקוח קבוע: הלקוח מזוהה לפי הקישור וממלא רק את פרטי ההזמנה."""
+import hashlib
 import re
 import secrets
 from datetime import date, datetime, timedelta
@@ -10,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from database import get_db
 
 PUBLIC_URL = "https://vezot-fuel.com"
-PRODUCTS = ("סולר תחבורה", "נפט", "נוזל גנרטורים וחימום")
+PRODUCT = "סולר תחבורה"
 TIME_RANGES = ("07:00–09:00", "09:00–11:00", "11:00–13:00", "13:00–15:00", "15:00–17:00", "גמיש — כל שעה")
 MAX_DAYS_AHEAD = 60
 
@@ -68,22 +69,60 @@ def _customer_by_token(conn, token: str):
         "SELECT * FROM customers WHERE order_token=? AND active=1", (token,)).fetchone()
 
 
+# הזמנה שסופקה: סומנה "הושלם", או שתאריכה עבר והיא לא בוטלה
+_DELIVERED = "site_address<>'' AND (status='הושלם' OR (order_date < ? AND status<>'בוטל'))"
+
+
+def _key(address: str) -> str:
+    """מפתח להשוואת כתובות שנכתבו קצת אחרת (רווחים, פסיקים, מקפים)."""
+    return " ".join(re.sub(r"[,\-–—]", " ", address or "").split())
+
+
+def remember_sites(conn, before: str):
+    """שומר את האתרים מהזמנות שעומדות להימחק בניקוי, כדי שימשיכו להופיע בקישור."""
+    # ON CONFLICT עם מיון לפי תאריך: ההזמנה האחרונה קובעת את הנהג
+    conn.execute(
+        f"""INSERT INTO customer_past_sites (customer_id, address, driver_id, last_date)
+            SELECT c.id, TRIM(o.site_address), o.driver_id, o.order_date
+            FROM orders o JOIN customers c
+              ON c.id=o.customer_id OR (o.customer_id IS NULL AND c.name=o.customer_name AND c.active=1)
+            WHERE o.order_date < ? AND {_DELIVERED.replace('site_address', 'o.site_address')}
+            ORDER BY o.order_date, o.id
+            ON CONFLICT(customer_id, address) DO UPDATE SET
+                driver_id=COALESCE(excluded.driver_id, driver_id), last_date=excluded.last_date""",
+        (before, _today().isoformat()))
+
+
 def _sites(conn, customer) -> list:
-    """כתובות הלקוח: הכתובת הראשית ואחריה אתרי האספקה, בלי כפילויות."""
+    """כל כתובות הלקוח בלי כפילויות: הכתובת הראשית, אתרי האספקה, ואתרים שסופקו בעבר."""
     result, seen = [], set()
+
+    def add(site_id, label, address, area="", driver_id=None, also=""):
+        key = _key(address)
+        if not key or key in seen:
+            return
+        seen.update({key, _key(also) or key})
+        result.append({"id": site_id, "label": label, "address": address, "area": area, "driver_id": driver_id})
+
     main_address = (customer["site_address"] or "").strip()
-    if main_address:
-        result.append({"id": "main", "label": main_address, "address": main_address,
-                       "area": customer["area"] or ""})
-        seen.add(main_address)
+    add("main", main_address, main_address, customer["area"] or "")
     for s in conn.execute("SELECT * FROM customer_sites WHERE customer_id=? AND active=1 ORDER BY id",
                           (customer["id"],)).fetchall():
-        address = s["address"].strip()
-        if address in seen:
-            continue
-        seen.add(address)
+        address, city = s["address"].strip(), (s["city"] or "").strip()
         label = address if s["name"].strip() == address else f"{s['name']} — {address}"
-        result.append({"id": str(s["id"]), "label": label, "address": address, "area": s["city"] or ""})
+        # בהזמנות מהבוט אותו אתר נשמר כ"עיר, כתובת"
+        add(str(s["id"]), label, address, city, also=f"{city}, {address}")
+    past = conn.execute(
+        f"""SELECT address, driver_id, day FROM (
+                SELECT TRIM(site_address) AS address, driver_id, order_date AS day FROM orders
+                WHERE (customer_id=? OR (customer_id IS NULL AND customer_name=?)) AND {_DELIVERED}
+                UNION ALL
+                SELECT address, driver_id, last_date FROM customer_past_sites WHERE customer_id=?)
+            ORDER BY day DESC""",
+        (customer["id"], customer["name"], _today().isoformat(), customer["id"])).fetchall()
+    for r in past:
+        site_id = "p" + hashlib.sha1(_key(r["address"]).encode()).hexdigest()[:12]
+        add(site_id, r["address"], r["address"], driver_id=r["driver_id"])
     return result
 
 
@@ -122,7 +161,7 @@ def regular_order_info(token: str):
         contact = (last["contact_name"], last["contact_phone"])
     else:
         contact = (c["contact_name"], c["contact_phone"])
-    return {"status": "ok", "name": c["name"], "sites": sites, "products": PRODUCTS, "time_ranges": TIME_RANGES,
+    return {"status": "ok", "name": c["name"], "sites": sites, "product": PRODUCT, "time_ranges": TIME_RANGES,
             "contact_name": contact[0] or "", "contact_phone": contact[1] or "",
             "order_date": (today + timedelta(days=1)).isoformat(), "min_date": today.isoformat(),
             "max_date": (today + timedelta(days=MAX_DAYS_AHEAD)).isoformat()}
@@ -131,14 +170,12 @@ def regular_order_info(token: str):
 @router.post("/order-form/c/{token}")
 def submit_regular_order(token: str, body: dict = Body(...)):
     f = {k: str(body.get(k) or "").strip()[:300] for k in
-         ("site", "other_address", "contact_name", "contact_phone", "product", "quantity",
+         ("site", "other_address", "contact_name", "contact_phone", "quantity",
           "order_date", "delivery_time", "notes")}
 
     def bad(detail):
         raise HTTPException(status_code=400, detail=detail)
 
-    if f["product"] not in PRODUCTS:
-        bad("נא לבחור מוצר")
     quantity = f["quantity"].replace(",", "")
     if not re.fullmatch(r"[0-9]{1,6}", quantity) or int(quantity) == 0:
         bad("נא להזין כמות בליטרים")
@@ -160,7 +197,7 @@ def submit_regular_order(token: str, body: dict = Body(...)):
         if not c:
             raise HTTPException(status_code=404, detail="הקישור אינו תקף")
         if f["site"] == "other":
-            address, area = f["other_address"], c["area"] or ""
+            address, area, site = f["other_address"], "", {}
             if not address:
                 bad("נא למלא כתובת אספקה")
         else:
@@ -170,7 +207,9 @@ def submit_regular_order(token: str, body: dict = Body(...)):
             address, area = site["address"], site["area"]
         # בכתובת חופשית האזור לא ידוע, לכן הנהג נקבע ידנית
         driver = None
-        if f["site"] != "other" and area:
+        if site.get("driver_id"):  # אתר מהעבר: הנהג שסיפק שם לאחרונה
+            driver = conn.execute("SELECT * FROM drivers WHERE id=?", (site["driver_id"],)).fetchone()
+        elif area:
             driver = conn.execute("SELECT * FROM drivers WHERE area=? LIMIT 1", (area,)).fetchone()
         driver_id = driver["id"] if driver else None
         iso = order_date.isoformat()
@@ -182,10 +221,10 @@ def submit_regular_order(token: str, body: dict = Body(...)):
                                    driver_id, order_date, delivery_time, extras, sort_order, product)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
             (c["id"], c["name"], address, f["contact_name"], f["contact_phone"], str(int(quantity)), driver_id, iso,
-             f["delivery_time"], f"הערות לקוח: {f['notes']}" if f["notes"] else "", next_sort, f["product"]))
+             f["delivery_time"], f"הערות לקוח: {f['notes']}" if f["notes"] else "", next_sort, PRODUCT))
     if notify_new_order:
         notify_new_order({
-            "customer_name": f"{c['name']} (קישור אישי) · {f['product']} · {f['delivery_time']}",
+            "customer_name": f"{c['name']} (קישור אישי) · {PRODUCT} · {f['delivery_time']}",
             "site_address": address, "quantity": str(int(quantity)), "order_date": iso,
             "driver_name": driver["name"] if driver else "לא שובץ",
         })

@@ -73,6 +73,11 @@
       .card { border-radius: 0; box-shadow: none; padding: 22px 16px; }
       .row.two { grid-template-columns: 1fr; }
     }
+    .sites { display: flex; flex-direction: column; gap: 8px; max-height: 330px; overflow-y: auto; }
+    .sites label { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1.5px solid var(--border);
+                   border-radius: var(--r); background: #fafafa; font-size: .95rem; font-weight: 600; cursor: pointer; }
+    .sites label.on { border-color: var(--red); background: #fff5f5; color: var(--red-dark); }
+    .sites input { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--red); }
   </style>
 </head>
 <body>
@@ -90,10 +95,7 @@
 
     <form id="form" style="display:none" novalidate>
       <p class="section">פרטי ההזמנה</p>
-      <div class="row"><div class="field">
-        <label>מוצר <span class="req">*</span></label>
-        <div class="chips" id="products"></div>
-      </div></div>
+      <div class="summary"><div><span>מוצר</span><b id="product"></b></div></div>
       <div class="row two">
         <div class="field">
           <label for="quantity">כמות (ליטר) <span class="req">*</span></label>
@@ -110,7 +112,10 @@
       </div></div>
 
       <p class="section">כתובת אספקה</p>
-      <div class="row"><div class="chips" id="sites"></div></div>
+      <div class="row">
+        <input id="site-search" placeholder="🔍 חיפוש אתר" style="display:none" aria-label="חיפוש אתר">
+        <div class="sites" id="sites" role="radiogroup" aria-label="כתובת אספקה"></div>
+      </div>
       <div class="row" id="other-row" style="display:none"><div class="field">
         <label for="other_address">כתובת מלאה <span class="req">*</span></label>
         <input id="other_address" maxlength="200" placeholder="רחוב, מספר ועיר">
@@ -141,7 +146,7 @@
 <script>
   const base = location.pathname.replace(/\/$/, '');
   const $ = id => document.getElementById(id);
-  const picked = { product: '', delivery_time: '', site: '' };
+  const picked = { delivery_time: '', site: '' };
 
   function showMessage(icon, title, text, again) {
     $('form').style.display = 'none';
@@ -164,7 +169,7 @@
   }
 
   // options: רשימת [ערך, תווית]
-  function chips(containerId, options, key, onPick) {
+  function chips(containerId, options, key) {
     const box = $(containerId);
     options.forEach(([value, text]) => {
       const b = document.createElement('button');
@@ -173,21 +178,44 @@
       b.onclick = () => {
         picked[key] = value;
         box.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === b));
-        if (onPick) onPick(value);
       };
       box.appendChild(b);
     });
-    if (options.length === 1) box.firstElementChild.click();
+  }
+
+  function siteList(sites) {
+    const box = $('sites');
+    const select = id => {
+      picked.site = id;
+      box.querySelectorAll('label').forEach(l => l.classList.toggle('on', l.dataset.id === id));
+      $('other-row').style.display = id === 'other' ? '' : 'none';
+    };
+    [...sites, { id: 'other', label: 'כתובת אחרת' }].forEach(s => {
+      const row = document.createElement('label');
+      row.dataset.id = s.id;
+      const radio = document.createElement('input');
+      radio.type = 'radio'; radio.name = 'site'; radio.onchange = () => select(s.id);
+      const text = document.createElement('span');
+      text.textContent = s.label;
+      row.append(radio, text);
+      box.append(row);
+    });
+    if (sites.length <= 1) box.querySelector('input').click();
+    if (sites.length > 6) {
+      const search = $('site-search');
+      search.style.display = '';
+      search.oninput = () => box.querySelectorAll('label').forEach(l => {
+        l.style.display = l.dataset.id === 'other' || l.textContent.includes(search.value.trim()) ? '' : 'none';
+      });
+    }
   }
 
   fetch(`${base}/info`).then(r => r.json()).then(info => {
     if (info.status !== 'ok') return showMessage('⚠️', 'הקישור אינו תקף', 'נא לפנות אלינו בטלפון 02-5094000.');
     $('customer').textContent = info.name;
-    chips('products', info.products.map(p => [p, p]), 'product');
+    $('product').textContent = info.product;
     chips('times', info.time_ranges.map(t => [t, t]), 'delivery_time');
-    const sites = [...info.sites.map(s => [s.id, s.label]), ['other', 'כתובת אחרת']];
-    chips('sites', sites, 'site', v => { $('other-row').style.display = v === 'other' ? '' : 'none'; });
-    if (info.sites.length === 1) $('sites').firstElementChild.click();
+    siteList(info.sites);
     Object.assign($('order_date'), { value: info.order_date, min: info.min_date, max: info.max_date });
     $('contact_name').value = info.contact_name;
     $('contact_phone').value = info.contact_phone;
@@ -206,7 +234,6 @@
       err.scrollIntoView({ behavior: 'smooth', block: 'center' });
     };
     err.style.display = 'none';
-    if (!data.product) return fail('נא לבחור מוצר');
     if (!(Number(data.quantity.replace(/,/g, '')) > 0)) return fail('נא להזין כמות בליטרים');
     if (!data.order_date) return fail('נא לבחור תאריך אספקה');
     if (!data.delivery_time) return fail('נא לבחור טווח שעות');
@@ -226,7 +253,7 @@
         return fail(typeof res.detail === 'string' ? res.detail : 'שגיאה בשליחה, נסו שוב');
       }
       const [y, m, d] = data.order_date.split('-');
-      showMessage('✅', 'ההזמנה התקבלה', `${data.product}, ${data.quantity} ליטר, לתאריך ${+d}/${+m}/${y}. תודה!`, true);
+      showMessage('✅', 'ההזמנה התקבלה', `${$('product').textContent}, ${data.quantity} ליטר, לתאריך ${+d}/${+m}/${y}. תודה!`, true);
     } catch {
       $('submit').disabled = false;
       fail('שגיאת תקשורת, נסו שוב');
