@@ -276,7 +276,7 @@ export default function App() {
         flexDirection: 'column',
       }}>
         {/* Main content */}
-        <main style={{
+        <main className={isOrders ? '' : 'app-main'} style={{
           flex: 1,
           padding: isOrders ? 0 : '24px 28px',
           display: 'flex',

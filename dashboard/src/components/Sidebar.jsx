@@ -26,7 +26,7 @@ export default function Sidebar({ tab, onTab }) {
       boxShadow: '0 2px 16px rgba(0,0,0,0.35)',
     }}>
       {/* Logo */}
-      <div style={{
+      <div className="header-logo" style={{
         padding: '0 16px',
         borderLeft: '1px solid rgba(255,255,255,0.07)',
         height: '100%',
@@ -96,7 +96,7 @@ export default function Sidebar({ tab, onTab }) {
       </nav>
 
       {/* Clock + status */}
-      <div style={{
+      <div className="header-clock" style={{
         padding: '0 16px',
         borderRight: '1px solid rgba(255,255,255,0.07)',
         height: '100%',

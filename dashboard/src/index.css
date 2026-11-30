@@ -363,7 +363,18 @@ tbody tr { transition: background 0.12s; }
   .grid-2-1     { grid-template-columns: 1fr; }
   .grid-3-2     { grid-template-columns: 1fr; }
   .grid-sidebar       { grid-template-columns: 1fr; }
-  .grid-master-detail { grid-template-columns: 1fr; }
+  .grid-master-detail { grid-template-columns: minmax(0, 1fr); }
+  .site-form-grid { grid-template-columns: minmax(0, 1fr) !important; }
+
+  /* Top bar: leave the width to the tabs */
+  .header-clock { display: none !important; }
+  .header-logo  { padding: 0 8px !important; }
+  .app-main     { padding: 16px 12px !important; }
+
+  /* New task form: text on its own line */
+  .task-add { flex-wrap: wrap; }
+  .task-add > input:first-child { flex: 1 1 100% !important; }
+  .task-add > input[type="datetime-local"] { flex: 1 1 0 !important; min-width: 0; }
 
   /* Last lonely card in 2-col grid → full width */
   .grid-4 > *:last-child:nth-child(odd) { grid-column: 1 / -1; }

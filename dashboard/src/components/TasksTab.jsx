@@ -120,7 +120,7 @@ export default function TasksTab() {
         <span style={{ fontSize: 13, color: 'var(--text-2)' }}>{open.length} פתוחות · בוואטסאפ: <b>תזכיר לי מחר ב-9 ...</b></span>
       </div>
 
-      <div style={{ ...card, display: 'flex', gap: 10 }}>
+      <div className="task-add" style={{ ...card, display: 'flex', gap: 10 }}>
         <input value={text} onChange={e => setText(e.target.value)} onKeyDown={e => e.key === 'Enter' && add()}
           placeholder="משימה חדשה... אפשר גם: מחר ב-9 פגישה עם כהן" style={inp} />
         <input type="datetime-local" value={remindAt} onChange={e => setRemindAt(e.target.value)} title="זמן תזכורת (לא חובה)"

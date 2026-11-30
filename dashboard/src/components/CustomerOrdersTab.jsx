@@ -1332,7 +1332,7 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
 
               {showSiteForm && (
                 <div style={{ background: '#f8fafc', border: '1px solid #e9ecef', borderRadius: 10, padding: 16, marginBottom: 14 }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 2fr', gap: 10, marginBottom: 10 }}>
+                  <div className="site-form-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 2fr', gap: 10, marginBottom: 10 }}>
                     <div>
                       <label style={{ fontSize: 11, fontWeight: 700, color: '#9ca3af', display: 'block', marginBottom: 4 }}>שם האתר</label>
                       <input style={inputStyle} value={siteForm.name} placeholder='מחסן ראשי, אתר A...'
