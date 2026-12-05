@@ -2458,8 +2458,7 @@ async function sendScheduleToAdmin() {
     }
 
     // קרא את הסדר מה-DOM בדיוק כמו כפתור המשימות
-    const tomorrowD = new Date(); tomorrowD.setDate(tomorrowD.getDate() + 1);
-    const tomorrow  = tomorrowD.toISOString().slice(0, 10);
+    const tomorrow  = localISODate(1);
     const orderedIds = [];
     document.querySelectorAll('.task-rows-container').forEach(container => {
       if (container.dataset.dateKey !== tomorrow) return;
@@ -3086,15 +3085,30 @@ function taskDrop(e) {
   return false;
 }
 
+// תאריך לפי שעון המחשב (toISOString נותן תאריך UTC, שגוי אחרי חצות)
+function localISODate(offsetDays = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// לשונית המשימות מציגה יום אחד: היום עד 18:00, ומ-18:00 את מחר
+const TASKS_SWITCH_HOUR = 18;
+function tasksShownDate() {
+  return localISODate(new Date().getHours() < TASKS_SWITCH_HOUR ? 0 : 1);
+}
+
 async function loadTasks() {
-  const tomorrowD = new Date(); tomorrowD.setDate(tomorrowD.getDate() + 1);
-  const tomorrow = tomorrowD.toISOString().slice(0,10);
+  const tomorrow = localISODate(1);
+  const shownDate = tasksShownDate();
+  const showingToday = shownDate !== tomorrow;
 
   const [res, tripsRes] = await Promise.all([
     fetch('/api/tasks/week'),
-    fetch(`/api/terminal-trips?date=${tomorrow}`)
+    fetch(`/api/terminal-trips?date=${shownDate}`)
   ]);
   const allDrivers = await res.json();
+  window._tasksWeek = allDrivers;
   const terminalTrips = (await tripsRes.json()) || [];
   // cache by trip id for edit modal; map by driver_id for card rendering
   window._ttTripsCache = window._ttTripsCache || {};
@@ -3106,9 +3120,8 @@ async function loadTasks() {
   });
 
   const container = document.getElementById('tasks-container');
-  const today = new Date().toISOString().slice(0,10);
-  const yesterdayD = new Date(); yesterdayD.setDate(yesterdayD.getDate() - 1);
-  const yesterday = yesterdayD.toISOString().slice(0,10);
+  const yesterday = localISODate(-1);
+  const isOpen = o => o.status !== 'הושלם' && o.status !== 'בוטל';
 
   // התרעה: נהגים עם הזמנות פתוחות מאתמול
   const unclosedDrivers = allDrivers.filter(d =>
@@ -3126,12 +3139,13 @@ async function loadTasks() {
     }
   }
 
-  // נהגים עם הזמנות פתוחות למחר, או נסיעת מסוף למחר
+  // נהגים עם הזמנות פתוחות ביום המוצג, או נסיעת מסוף באותו יום
   const drivers = allDrivers.filter(d =>
-    (d.orders_by_date[today] || []).some(o => o.status !== 'הושלם' && o.status !== 'בוטל') ||
-    (d.orders_by_date[tomorrow] || []).some(o => o.status !== 'הושלם' && o.status !== 'בוטל') ||
+    (d.orders_by_date[shownDate] || []).some(isOpen) ||
     (tripsByDriver[d.id] && tripsByDriver[d.id].length > 0)
   );
+  const shownObj = new Date(shownDate + 'T00:00:00');
+  const shownName = `${showingToday ? 'היום' : 'מחר'} — ${shownObj.getDate()} ${MONTHS_HE[shownObj.getMonth()]}`;
 
   // עדכן timestamp
   const now = new Date();
@@ -3139,13 +3153,17 @@ async function loadTasks() {
   const tsEl = document.getElementById('tasks-last-refresh');
   if (tsEl) tsEl.textContent = `עודכן ${ts}`;
 
-  if (!drivers.length) { container.innerHTML = '<div class="card"><p class="empty">אין משימות פתוחות למחר</p></div>'; return; }
+  if (!drivers.length) {
+    container.innerHTML = `<div class="card"><p class="empty">אין משימות פתוחות ל${shownName}${showingToday ? ' · משימות מחר יוצגו מ-18:00' : ''}</p></div>`;
+    document.getElementById('tasks-summary').innerHTML = '';
+    return;
+  }
 
-  // אסוף את כל ההזמנות של מחר לטבלת סיכום — dedup גלובלי לפי לקוח+כתובת
+  // אסוף את כל ההזמנות של היום המוצג לטבלת סיכום — dedup גלובלי לפי לקוח+כתובת
   const _globalSeen = new Set();
   const allTomorrowOrders = [];
   drivers.forEach(d => {
-    (d.orders_by_date[tomorrow] || []).forEach(o => {
+    (d.orders_by_date[shownDate] || []).forEach(o => {
       const key = o.customer_name + '||' + o.site_address;
       if (_globalSeen.has(key)) return;
       _globalSeen.add(key);
@@ -3178,7 +3196,7 @@ async function loadTasks() {
 
     summaryEl.innerHTML = `
       <div class="card" style="margin-top:8px">
-        <h2 style="margin-bottom:14px;border-bottom:none;padding-bottom:0">סידור מחר — לפי נהגים</h2>
+        <h2 style="margin-bottom:14px;border-bottom:none;padding-bottom:0">סידור ${shownName} — לפי נהגים</h2>
         <div style="overflow-x:auto">
           <table>
             <thead><tr>
@@ -3194,8 +3212,7 @@ async function loadTasks() {
   }
 
   container.innerHTML = drivers.map(d => {
-    const todayOrds    = (d.orders_by_date[today]    || []).filter(o => o.status !== 'הושלם' && o.status !== 'בוטל');
-    const tomorrowOrds = d.orders_by_date[tomorrow] || [];
+    const tomorrowOrds = d.orders_by_date[shownDate] || [];
     // dedup by id AND by customer+site to guard against all types of duplicates
     const seenIds = new Set();
     const seenKeys = new Set();
@@ -3207,26 +3224,21 @@ async function loadTasks() {
       seenKeys.add(key);
       return true;
     });
-    const orders = [...todayOrds, ...tomorrowActive];
-    const allDateOrds = [...(d.orders_by_date[today] || []), ...tomorrowOrds];
+    const orders = tomorrowActive;
+    const allDateOrds = tomorrowOrds;
     const total       = allDateOrds.length;
     const doneOrds    = allDateOrds.filter(o => o.status === 'הושלם');
     const done        = doneOrds.length;
     const totalActual = doneOrds.reduce((s,o) => s + parseQty(o.actual_quantity), 0);
     const pct         = total ? Math.round((done / total) * 100) : 0;
 
-    const dateObj = new Date(tomorrow + 'T00:00:00');
-    const todayObj = new Date(today + 'T00:00:00');
-    const hasTodayOrds = todayOrds.length > 0;
-    const label = hasTodayOrds
-      ? `היום ${todayObj.getDate()} ${MONTHS_HE[todayObj.getMonth()]} + מחר ${dateObj.getDate()} ${MONTHS_HE[dateObj.getMonth()]}`
-      : `מחר — ${dateObj.getDate()} ${MONTHS_HE[dateObj.getMonth()]}`;
+    const label = shownName;
 
     // ── Unified sort: terminal trips + delivery orders ───────���──────────────
     const driverTrips  = (tripsByDriver[d.id] || []);
     const tripItems    = driverTrips.map(t => ({ _type: 'trip',  id: `tt-${t.id}`, _d: t }));
     const orderItems   = orders.map(o   => ({ _type: 'order', id: String(o.id), _d: o }));
-    const saved = getTaskOrder(tomorrow, d.name);
+    const saved = getTaskOrder(shownDate, d.name);
     let allItems;
     if (saved && saved.length) {
       const byId = {};
@@ -3313,7 +3325,7 @@ async function loadTasks() {
             </div>
           </div>
           <div class="task-day-header" style="color:#b91c1c">${label} — ${orders.length} הזמנות</div>
-          <div class="task-rows-container" data-date-key="${tomorrow}" data-driver-name="ללא נהג">${rowsHtml}</div>
+          <div class="task-rows-container" data-date-key="${shownDate}" data-driver-name="ללא נהג">${rowsHtml}</div>
         </div>`;
     }
     return `
@@ -3346,7 +3358,7 @@ async function loadTasks() {
         </div>
         ${orders.length ? `
         <div class="task-day-header">${label} — ${orders.filter(o=>o.status!=='הושלם'&&o.status!=='בוטל').length} פתוחות · ${done} הושלמו</div>
-        <div class="task-rows-container" data-date-key="${tomorrow}" data-driver-name="${d.name}">${rowsHtml}</div>
+        <div class="task-rows-container" data-date-key="${shownDate}" data-driver-name="${d.name}">${rowsHtml}</div>
         ` : ''}
       </div>`;
   }).join('');
@@ -3355,8 +3367,7 @@ async function loadTasks() {
 let _scheduleSendBtn = null; // שמור reference לכפתור המקורי
 
 function _collectOrderedIds() {
-  const tomorrowD = new Date(); tomorrowD.setDate(tomorrowD.getDate() + 1);
-  const tomorrow  = tomorrowD.toISOString().slice(0, 10);
+  const tomorrow  = localISODate(1);
   const orderedIds = [];
   document.querySelectorAll('.task-rows-container').forEach(container => {
     if (container.dataset.dateKey !== tomorrow) return;
@@ -3370,8 +3381,7 @@ function _collectOrderedIds() {
 
 function openScheduleConfirm(btn) {
   _scheduleSendBtn = btn;
-  const tomorrowD = new Date(); tomorrowD.setDate(tomorrowD.getDate() + 1);
-  const tomorrow  = tomorrowD.toISOString().slice(0, 10);
+  const tomorrow  = localISODate(1);
 
   // בנה תצוגה מקדימה מהנתונים שכבר על המסך
   const drivers = [];
@@ -3387,6 +3397,17 @@ function openScheduleConfirm(btn) {
     }).filter(Boolean);
     drivers.push({ name: driverName, orders });
   });
+  if (!drivers.length) {
+    (window._tasksWeek || []).forEach(d => {
+      if (d.id === null || d.id === undefined) return;
+      const seen = new Set();
+      const orders = (d.orders_by_date[tomorrow] || [])
+        .filter(o => o.status !== 'הושלם' && o.status !== 'בוטל')
+        .filter(o => { const k = o.customer_name + '||' + o.site_address; return !seen.has(k) && seen.add(k); })
+        .map(o => o.customer_name);
+      if (orders.length) drivers.push({ name: d.name, orders });
+    });
+  }
 
   if (!drivers.length) {
     alert('אין הזמנות לשלוח');
@@ -3490,8 +3511,7 @@ async function sendScheduleToAdminFromTasks(btn) {
   btn.disabled = true; btn.textContent = 'שולח...';
 
   // אסוף את הסדר המדויק של ההזמנות למחר מהמסך
-  const tomorrowD = new Date(); tomorrowD.setDate(tomorrowD.getDate() + 1);
-  const tomorrow  = tomorrowD.toISOString().slice(0, 10);
+  const tomorrow  = localISODate(1);
   const orderedIds = [];
   document.querySelectorAll('.task-rows-container').forEach(container => {
     if (container.dataset.dateKey !== tomorrow) return;
