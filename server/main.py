@@ -233,10 +233,24 @@ def verify_webhook(request: Request):
 
 
 def _fmt_phone(p: str) -> str:
-    p = (p or "").strip().replace(" ", "").replace("-", "").lstrip("+")
-    if p.startswith("0"):
+    """מספר בפורמט בינלאומי (972...), בלי קשר לאיך שנכתב: רווחים, מקפים, +972, 972-0..."""
+    p = "".join(ch for ch in (p or "") if ch.isdigit())
+    if p.startswith("9720"):
+        p = "972" + p[4:]
+    elif p.startswith("0"):
         p = "972" + p[1:]
     return p
+
+
+def _find_driver_by_phone(conn, phone: str):
+    """מזהה נהג לפי הטלפון שממנו כתב, גם אם המספר נשמר במערכת בצורה אחרת."""
+    target = _fmt_phone(phone)
+    if not target:
+        return None
+    for d in conn.execute("SELECT * FROM drivers ORDER BY id").fetchall():
+        if target in (_fmt_phone(d["phone"]), _fmt_phone(d["personal_phone"])):
+            return d
+    return None
 
 
 def _notify_admin_new_order(order_info: dict):
@@ -467,10 +481,7 @@ async def receive_message(request: Request):
                     from whatsapp import send_order_card as _soc_drv
                     _phone_alt2 = ("0" + phone[3:]) if phone.startswith("972") else ("972" + phone[1:])
                     with get_db() as conn:
-                        _drv = conn.execute(
-                            "SELECT * FROM drivers WHERE phone=? OR phone=? OR personal_phone=? OR personal_phone=?",
-                            (phone, _phone_alt2, phone, _phone_alt2)
-                        ).fetchone()
+                        _drv = _find_driver_by_phone(conn, phone)
                         _sett_drv = {r["key"]: r["value"] for r in conn.execute("SELECT key,value FROM settings").fetchall()}
                     if _drv:
                         _tgt2 = (_ddate.today() + _dtd(days=1)).isoformat()
@@ -521,10 +532,7 @@ async def receive_message(request: Request):
                     _pa = ("0" + phone[3:]) if phone.startswith("972") else ("972" + phone[1:])
                     print(f"[Done] phone={phone} order_id={order_id}")
                     with get_db() as conn:
-                        _is_drv = conn.execute(
-                            "SELECT id FROM drivers WHERE phone=? OR phone=? OR personal_phone=? OR personal_phone=?",
-                            (phone, _pa, phone, _pa)
-                        ).fetchone()
+                        _is_drv = _find_driver_by_phone(conn, phone)
                         _ord = conn.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
                         # עדכן סטטוס מיד — גם לפני קבלת כמות
                         conn.execute("UPDATE orders SET status='הושלם' WHERE id=?", (order_id,))
@@ -556,10 +564,7 @@ async def receive_message(request: Request):
                     order_id = int(btn_id.split("_")[1])
                     _pa2 = ("0" + phone[3:]) if phone.startswith("972") else ("972" + phone[1:])
                     with get_db() as conn:
-                        _is_drv2 = conn.execute(
-                            "SELECT id FROM drivers WHERE phone=? OR phone=? OR personal_phone=? OR personal_phone=?",
-                            (phone, _pa2, phone, _pa2)
-                        ).fetchone()
+                        _is_drv2 = _find_driver_by_phone(conn, phone)
                         _ord2 = conn.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
                         if _is_drv2:
                             conn.execute(
@@ -630,10 +635,7 @@ async def receive_message(request: Request):
     # ── זהה נהג ──────────────────────────────────────────────────────────────
     phone_alt = ("0" + phone[3:]) if phone.startswith("972") else ("972" + phone[1:])
     with get_db() as conn:
-        driver_row = conn.execute(
-            "SELECT * FROM drivers WHERE phone=? OR phone=? OR personal_phone=? OR personal_phone=?",
-            (phone, phone_alt, phone, phone_alt)
-        ).fetchone()
+        driver_row = _find_driver_by_phone(conn, phone)
 
     if driver_row:
         import json as _json_drv
