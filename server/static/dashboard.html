@@ -167,6 +167,12 @@
 
     /* ── Forms ── */
     .form-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+    .walkin-suggest { position: absolute; top: 100%; right: 0; left: 0; z-index: 50; margin-top: 4px; background: #fff;
+                      border: 1px solid #e2e8f0; border-radius: 10px; box-shadow: 0 8px 24px rgba(15,23,42,.12); overflow: hidden; }
+    .walkin-suggest button { display: block; width: 100%; text-align: right; padding: 8px 12px; border: 0; background: #fff;
+                             cursor: pointer; font-family: inherit; font-size: 0.88em; color: #1e293b; }
+    .walkin-suggest button small { display: block; color: #94a3b8; font-size: 0.85em; margin-top: 1px; }
+    .walkin-suggest button.active, .walkin-suggest button:hover { background: #fff7ed; }
     .form-row input, .form-row select {
       flex: 1; min-width: 140px; padding: 7px 10px;
       border: 1px solid var(--border); border-radius: var(--r);
@@ -527,16 +533,15 @@
             <input id="o-site" placeholder="כתובת האתר" list="site-suggestions-list" autocomplete="off" />
             <datalist id="site-suggestions-list"></datalist>
           </div>
-          <div class="form-row" id="o-walkin-row" style="display:none;flex-direction:column;gap:8px">
-            <select id="o-walkin-select" onchange="onWalkinSelect()" style="flex:1;min-width:220px">
-              <option value="">-- בחר לקוח מזדמן קיים --</option>
-              <option value="new">✏️ לקוח מזדמן חדש...</option>
-            </select>
-            <div id="o-walkin-new-fields" style="display:none;gap:8px;flex-wrap:wrap">
-              <input id="o-walkin-name" placeholder="שם לקוח מזדמן *" style="flex:2" />
-              <input id="o-walkin-phone" placeholder="טלפון לקוח" style="flex:1" />
-              <input id="o-walkin-site" placeholder="כתובת האתר" style="flex:2" />
+          <div class="form-row" id="o-walkin-row" style="display:none">
+            <div style="position:relative;flex:2;min-width:220px;display:flex">
+              <input id="o-walkin-name" placeholder="שם לקוח מזדמן * (לקוח שכבר סופק יעלה בהקלדה)" autocomplete="off"
+                     style="flex:1" oninput="onWalkinNameInput()" onkeydown="onWalkinNameKey(event)"
+                     onblur="setTimeout(hideWalkinSuggest, 150)" />
+              <div id="o-walkin-suggest" class="walkin-suggest" style="display:none"></div>
             </div>
+            <input id="o-walkin-phone" placeholder="טלפון לקוח" style="flex:1" />
+            <input id="o-walkin-site" placeholder="כתובת האתר" style="flex:2" />
           </div>
           <div class="form-row">
             <input id="o-contact-name" placeholder="שם איש קשר" list="contact-suggestions-list" autocomplete="off" oninput="onContactNameInput(this.value)" onchange="onContactNameInput(this.value)" />
@@ -3709,10 +3714,7 @@ async function loadCustomerDropdown() {
   sel.innerHTML = '<option value="">-- בחר לקוח קיים (אופציונלי) --</option>';
   regularCustomers.forEach(c => { const o = document.createElement('option'); o.value = c.id; o.textContent = c.name; sel.appendChild(o); });
 
-  const walkinSel = document.getElementById('o-walkin-select');
-  walkinSel.innerHTML = '<option value="">-- בחר לקוח מזדמן קיים --</option>';
-  winterCustomers.forEach(c => { const o = document.createElement('option'); o.value = c.id; o.textContent = c.name; walkinSel.appendChild(o); });
-  const newOpt = document.createElement('option'); newOpt.value = 'new'; newOpt.textContent = '✏️ לקוח מזדמן חדש...'; walkinSel.appendChild(newOpt);
+  _walkinCustomers = winterCustomers;
 
   const areaSel = document.getElementById('o-area');
   areaSel.innerHTML = '<option value="">-- בחר נהג --</option>';
@@ -3736,29 +3738,59 @@ function fillCustomerData() {
   previewDriver();
 }
 
-function onWalkinSelect() {
-  const val = document.getElementById('o-walkin-select').value;
-  const newFields = document.getElementById('o-walkin-new-fields');
-  if (val === 'new') {
-    newFields.style.display = 'flex';
-    document.getElementById('o-walkin-name').value = '';
-    document.getElementById('o-walkin-phone').value = '';
-    document.getElementById('o-walkin-site').value = '';
-    document.getElementById('o-walkin-name').focus();
-  } else if (val) {
-    const c = _customers.find(x => x.id === parseInt(val));
-    if (c) {
-      newFields.style.display = 'flex';
-      document.getElementById('o-walkin-name').value  = c.name;
-      document.getElementById('o-walkin-phone').value = c.contact_phone || c.phone || '';
-      document.getElementById('o-walkin-site').value  = c.site_address || '';
-      document.getElementById('o-contact-name').value  = c.last_order_contact_name || c.contact_name || '';
-      document.getElementById('o-contact-phone').value = c.last_order_contact_phone || c.contact_phone || '';
-      if (c.area) { document.getElementById('o-area').value = c.area; previewDriver(); }
-    }
-  } else {
-    newFields.style.display = 'none';
+// לקוח מזדמן: הרשימה לא מוצגת. מקלידים שם, ורק לקוח רשום שמתאים עולה כהצעה וממלא את פרטיו
+let _walkinCustomers = [], _walkinId = null, _walkinMatches = [], _walkinActive = -1;
+
+function hideWalkinSuggest() {
+  document.getElementById('o-walkin-suggest').style.display = 'none';
+  _walkinActive = -1;
+}
+
+function onWalkinNameInput() {
+  _walkinId = null;  // שינוי השם אחרי בחירה = לקוח חדש
+  const q = document.getElementById('o-walkin-name').value.trim();
+  const box = document.getElementById('o-walkin-suggest');
+  _walkinMatches = q.length < 2 ? [] : _walkinCustomers.filter(c => (c.name || '').includes(q)).slice(0, 6);
+  _walkinActive = -1;
+  box.replaceChildren();
+  _walkinMatches.forEach((c, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = c.name;
+    const details = [c.site_address, c.contact_phone || c.phone].filter(Boolean).join(' · ');
+    if (details) { const sm = document.createElement('small'); sm.textContent = details; b.appendChild(sm); }
+    b.onmousedown = e => { e.preventDefault(); pickWalkin(i); };
+    box.appendChild(b);
+  });
+  box.style.display = _walkinMatches.length ? 'block' : 'none';
+}
+
+function onWalkinNameKey(e) {
+  if (!_walkinMatches.length || document.getElementById('o-walkin-suggest').style.display === 'none') return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    const n = _walkinMatches.length;
+    _walkinActive = (_walkinActive + (e.key === 'ArrowDown' ? 1 : n - 1)) % n;
+    [...document.getElementById('o-walkin-suggest').children].forEach((b, i) => b.classList.toggle('active', i === _walkinActive));
+  } else if (e.key === 'Enter' && _walkinActive >= 0) {
+    e.preventDefault();
+    pickWalkin(_walkinActive);
+  } else if (e.key === 'Escape') {
+    hideWalkinSuggest();
   }
+}
+
+function pickWalkin(i) {
+  const c = _walkinMatches[i];
+  if (!c) return;
+  _walkinId = c.id;
+  document.getElementById('o-walkin-name').value  = c.name;
+  document.getElementById('o-walkin-phone').value = c.contact_phone || c.phone || '';
+  document.getElementById('o-walkin-site').value  = c.site_address || '';
+  document.getElementById('o-contact-name').value  = c.last_order_contact_name || c.order_contact_name || c.contact_name || '';
+  document.getElementById('o-contact-phone').value = c.last_order_contact_phone || c.order_contact_phone || c.contact_phone || '';
+  if (c.area) { document.getElementById('o-area').value = c.area; previewDriver(); }
+  hideWalkinSuggest();
 }
 
 function previewDriver() {
@@ -3787,9 +3819,9 @@ function setOrderMode(mode) {
   if (isWalkin) {
     btnWk.style.background = '#f59e0b'; btnWk.style.color = 'white'; btnWk.style.borderColor = '#f59e0b';
     btnEx.style.background = 'white';   btnEx.style.color = '#6b7280'; btnEx.style.borderColor = '#e5e7eb';
-    document.getElementById('o-product-type').value = 'נוזל גנרטורים';
+    document.getElementById('o-product-type').value = 'נוזל גנרטורים וחימום';
     document.getElementById('o-payment').value = 'תשלום במקום';
-    document.getElementById('o-walkin-select').focus();
+    document.getElementById('o-walkin-name').focus();
   } else {
     btnEx.style.background = '#2563eb'; btnEx.style.color = 'white'; btnEx.style.borderColor = '#2563eb';
     btnWk.style.background = 'white';   btnWk.style.color = '#6b7280'; btnWk.style.borderColor = '#e5e7eb';
@@ -3801,25 +3833,14 @@ function setOrderMode(mode) {
 async function addOrderManual(sendNow = false) {
   let customer_id, customer_name, site_address, contact_name, contact_phone;
   if (_orderMode === 'walkin') {
-    const walkinVal = document.getElementById('o-walkin-select').value;
-    if (walkinVal && walkinVal !== 'new') {
-      const c = _customers.find(x => x.id === parseInt(walkinVal));
-      if (!c) return alert('בחר לקוח מזדמן');
-      customer_id   = c.id;
-      customer_name = c.name;
-      site_address  = c.site_address || '';
-      contact_name  = document.getElementById('o-contact-name').value.trim() || c.contact_name || '';
-      contact_phone = document.getElementById('o-contact-phone').value.trim() || c.contact_phone || '';
-    } else {
-      customer_id   = null;
-      customer_name = document.getElementById('o-walkin-name').value.trim();
-      site_address  = document.getElementById('o-walkin-site').value.trim();
-      contact_name  = document.getElementById('o-contact-name').value.trim();
-      contact_phone = document.getElementById('o-walkin-phone').value.trim() ||
-                      document.getElementById('o-contact-phone').value.trim();
-      if (!customer_name) return alert('יש להזין שם לקוח מזדמן');
-      if (!site_address)  return alert('יש להזין כתובת');
-    }
+    customer_id   = _walkinId;
+    customer_name = document.getElementById('o-walkin-name').value.trim();
+    site_address  = document.getElementById('o-walkin-site').value.trim();
+    contact_name  = document.getElementById('o-contact-name').value.trim();
+    contact_phone = document.getElementById('o-contact-phone').value.trim() ||
+                    document.getElementById('o-walkin-phone').value.trim();
+    if (!customer_name) return alert('יש להזין שם לקוח מזדמן');
+    if (!site_address)  return alert('יש להזין כתובת');
   } else {
     customer_id   = document.getElementById('o-customer').value || null;
     customer_name = document.getElementById('o-name').value.trim();
@@ -3841,7 +3862,6 @@ async function addOrderManual(sendNow = false) {
   const payment      = document.getElementById('o-payment').value;
   const extraBase    = extrasSel === 'אוריאה' && ureaQty ? `אוריאה: ${ureaQty} י"ח` : extrasSel;
   const extraParts   = [
-    productType !== 'סולר תחבורה' ? productType : '',
     payment,
     extraBase,
   ].filter(Boolean);
@@ -3849,7 +3869,7 @@ async function addOrderManual(sendNow = false) {
   if (!quantity) return alert('יש למלא כמות');
   const res = await fetch('/api/orders', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ customer_id, customer_name, site_address, contact_name, contact_phone, quantity, order_date, delivery_time, area, extras, send_now: sendNow })
+    body: JSON.stringify({ customer_id, customer_name, site_address, contact_name, contact_phone, quantity, order_date, delivery_time, area, extras, product: productType || 'סולר תחבורה', send_now: sendNow })
   });
   const data = await res.json();
   ['o-name','o-site','o-contact-name','o-contact-phone','o-quantity','o-date',
@@ -3859,11 +3879,11 @@ async function addOrderManual(sendNow = false) {
   document.getElementById('o-quantity-range').value = '';
   document.getElementById('o-quantity').style.display = 'none';
   document.getElementById('o-delivery-time').value = '';
-  document.getElementById('o-product-type').value = _orderMode === 'walkin' ? 'נוזל גנרטורים' : 'סולר תחבורה';
+  document.getElementById('o-product-type').value = _orderMode === 'walkin' ? 'נוזל גנרטורים וחימום' : 'סולר תחבורה';
   document.getElementById('o-payment').value = _orderMode === 'walkin' ? 'תשלום במקום' : '';
   document.getElementById('o-customer').value = '';
-  document.getElementById('o-walkin-select').value = '';
-  document.getElementById('o-walkin-new-fields').style.display = 'none';
+  _walkinId = null;
+  hideWalkinSuggest();
   document.getElementById('o-area').value = '';
   document.getElementById('o-extras').value = '';
   document.getElementById('o-urea-qty').value = '';
