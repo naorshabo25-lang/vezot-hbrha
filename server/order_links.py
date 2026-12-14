@@ -224,16 +224,12 @@ def submit_regular_order(token: str, body: dict = Body(...)):
         next_sort = conn.execute(
             "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM orders WHERE driver_id IS ? AND order_date=?",
             (driver_id, iso)).fetchone()[0]
-        conn.execute(
+        order_id = conn.execute(
             """INSERT INTO orders (customer_id, customer_name, site_address, contact_name, contact_phone, quantity,
                                    driver_id, order_date, delivery_time, extras, sort_order, product)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
             (c["id"], c["name"], address, f["contact_name"], f["contact_phone"], str(int(quantity)), driver_id, iso,
-             f["delivery_time"], order_extras(f["vehicle"], f["notes"]), next_sort, PRODUCT))
+             f["delivery_time"], order_extras(f["vehicle"], f["notes"]), next_sort, PRODUCT)).lastrowid
     if notify_new_order:
-        notify_new_order({
-            "customer_name": f"{c['name']} (קישור אישי) · {PRODUCT} · {f['delivery_time']} · {f['vehicle']}",
-            "site_address": address, "quantity": str(int(quantity)), "order_date": iso,
-            "driver_name": driver["name"] if driver else "לא שובץ",
-        })
+        notify_new_order({"order_id": order_id, "source": "מהקישור האישי"})
     return {"ok": True}

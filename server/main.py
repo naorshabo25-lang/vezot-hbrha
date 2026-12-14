@@ -253,16 +253,57 @@ def _find_driver_by_phone(conn, phone: str):
     return None
 
 
+_HE_DAYS = ("שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת", "ראשון")
+
+
+def _new_order_message(order: dict, source: str = "") -> str:
+    """כל פרטי ההזמנה, כפי שנשמרו במערכת, להתראה למנהל."""
+    from datetime import datetime as _dtn
+    o = order
+    lines = [f"🔔 *הזמנה חדשה #{o['id']}*" + (f" — {source}" if source else ""), ""]
+    lines.append(f"👥 *{o['customer_name']}*")
+    if o.get("id_number"):
+        lines.append(f"🪪 ת.ז / ח.פ: {o['id_number']}")
+    lines.append(f"📍 {o['site_address'] or '—'}")
+    if o.get("contact_name") or o.get("contact_phone"):
+        lines.append("👤 " + " · ".join(x for x in (o.get("contact_name"), o.get("contact_phone")) if x))
+    lines.append(f"🛢️ {order_product(o)} — {o['quantity']} ליטר")
+    try:
+        d = _dtn.strptime(o["order_date"], "%Y-%m-%d")
+        lines.append(f"📅 יום {_HE_DAYS[d.weekday()]} {d.day}/{d.month}/{d.year}")
+    except (TypeError, ValueError):
+        pass
+    if o.get("delivery_time"):
+        lines.append(f"🕐 {o['delivery_time']}")
+    if o.get("extras"):
+        lines.append(f"➕ {o['extras']}")
+    payment = o.get("payment_method") or o.get("customer_payment")
+    if payment:
+        lines.append(f"💳 תשלום: {payment}")
+    lines.append(f"🚛 נהג: {o['driver_name']}" if o.get("driver_name") else "⚠️ לא שובץ נהג — יש לשבץ ידנית")
+    return "\n".join(lines)
+
+
 def _notify_admin_new_order(order_info: dict):
-    """שולח התרעה למנהל בוואטסאפ על כל הזמנה חדשה."""
+    """שולח התרעה למנהל בוואטסאפ על כל הזמנה חדשה, עם כל הפרטים שנשמרו."""
     try:
         with get_db() as conn:
             settings = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM settings").fetchall()}
-        admin_phone = settings.get("admin_phone", "").strip().replace(" ", "").replace("-", "").lstrip("+")
+            # ההזמנה שנשמרה: לפי מספר, או האחרונה עם אותו לקוח וכתובת (נקרא מיד אחרי השמירה)
+            select = """SELECT o.*, d.name AS driver_name, c.id_number, c.payment_method AS customer_payment
+                        FROM orders o LEFT JOIN drivers d ON d.id=o.driver_id
+                        LEFT JOIN customers c ON c.id=o.customer_id"""
+            if order_info.get("order_id"):
+                row = conn.execute(f"{select} WHERE o.id=?", (order_info["order_id"],)).fetchone()
+            else:
+                row = conn.execute(f"{select} WHERE o.customer_name=? AND o.site_address=? ORDER BY o.id DESC LIMIT 1",
+                                   (order_info.get("customer_name", ""), order_info.get("site_address", ""))).fetchone()
+        admin_phone = _fmt_phone(settings.get("admin_phone", ""))
         if not admin_phone:
             return
-        if admin_phone.startswith("0"):
-            admin_phone = "972" + admin_phone[1:]
+        if row:
+            send_whatsapp_message(admin_phone, _new_order_message(dict(row), order_info.get("source", "")))
+            return
         customer = order_info.get("customer_name", "לא ידוע")
         address  = order_info.get("site_address", "")
         qty      = order_info.get("quantity", "")
@@ -1443,8 +1484,8 @@ async def submit_open_customer_form(request: Request):
         raise HTTPException(status_code=400, detail="תאריך אספקה לא תקין")
     f["order_date"] = chosen.isoformat()
     with get_db() as conn:
-        _, _, driver = _create_intake(conn, f, f["product"], str(qty), f["order_date"])
-    _notify_intake(f, f["product"], str(qty), f["order_date"], driver)
+        _, order_id, _ = _create_intake(conn, f, f["product"], str(qty), f["order_date"])
+    _notify_admin_new_order({"order_id": order_id, "source": "לקוח מזדמן מילא טופס"})
     return {"ok": True}
 
 
@@ -1631,15 +1672,6 @@ def _create_intake(conn, f: dict, product: str, quantity: str, order_date: str):
     return customer_id, order_id, driver
 
 
-def _notify_intake(f: dict, product: str, quantity: str, order_date: str, driver):
-    _notify_admin_new_order({
-        "customer_name": f"{f['full_name']} (לקוח מזדמן — מילא טופס) · {product}"
-                         f" · {f['delivery_time']} · {f['vehicle']} · {f['payment_method']}",
-        "site_address": f"{f['street']}, {f['city']}", "quantity": quantity, "order_date": order_date,
-        "driver_name": driver["name"] if driver else "",
-    })
-
-
 @app.post("/order-form/new/{token}")
 async def submit_new_customer_form(token: str, request: Request):
     f = _validate_intake(await request.json())
@@ -1656,7 +1688,7 @@ async def submit_new_customer_form(token: str, request: Request):
         customer_id, order_id, driver = _create_intake(conn, f, product, quantity, link["order_date"])
         conn.execute("UPDATE customer_links SET used_at=datetime('now','localtime'), customer_id=?, order_id=? "
                      "WHERE token=?", (customer_id, order_id, token))
-    _notify_intake(f, product, quantity, link["order_date"], driver)
+    _notify_admin_new_order({"order_id": order_id, "source": "לקוח מזדמן מילא טופס"})
     return {"ok": True}
 
 
