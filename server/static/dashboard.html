@@ -3716,13 +3716,13 @@ async function loadCustomerDropdown() {
 
   _walkinCustomers = winterCustomers;
 
-  const areaSel = document.getElementById('o-area');
-  areaSel.innerHTML = '<option value="">-- בחר נהג --</option>';
-  _drivers.filter(d => d.area).forEach(d => {
+  const driverSel = document.getElementById('o-area');
+  driverSel.innerHTML = '<option value="">-- בחר נהג --</option>';
+  _drivers.forEach(d => {
     const o = document.createElement('option');
-    o.value = d.area;
-    o.textContent = `${d.name} | ${d.area}`;
-    areaSel.appendChild(o);
+    o.value = d.id;
+    o.textContent = d.area ? `${d.name} | ${d.area}` : d.name;
+    driverSel.appendChild(o);
   });
 }
 
@@ -3734,8 +3734,7 @@ function fillCustomerData() {
   document.getElementById('o-site').value = c.site_address || '';
   document.getElementById('o-contact-name').value  = c.last_order_contact_name  || c.order_contact_name  || c.contact_name  || '';
   document.getElementById('o-contact-phone').value = c.last_order_contact_phone || c.order_contact_phone || c.contact_phone || '';
-  document.getElementById('o-area').value = c.area || '';
-  previewDriver();
+  selectDriverForArea(c.area);
 }
 
 // לקוח מזדמן: הרשימה לא מוצגת. מקלידים שם, ורק לקוח רשום שמתאים עולה כהצעה וממלא את פרטיו
@@ -3789,22 +3788,24 @@ function pickWalkin(i) {
   document.getElementById('o-walkin-site').value  = c.site_address || '';
   document.getElementById('o-contact-name').value  = c.last_order_contact_name || c.order_contact_name || c.contact_name || '';
   document.getElementById('o-contact-phone').value = c.last_order_contact_phone || c.order_contact_phone || c.contact_phone || '';
-  if (c.area) { document.getElementById('o-area').value = c.area; previewDriver(); }
+  if (c.area) selectDriverForArea(c.area);
   hideWalkinSuggest();
 }
 
+// בחירת לקוח מציעה את הנהג הראשון באזור שלו; אפשר להחליף לכל נהג אחר
+function selectDriverForArea(area) {
+  const d = _drivers.find(x => x.area === area);
+  document.getElementById('o-area').value = d ? d.id : '';
+  previewDriver();
+}
+
 function previewDriver() {
-  const area = document.getElementById('o-area').value;
+  const id = parseInt(document.getElementById('o-area').value);
   const preview = document.getElementById('o-driver-preview');
-  if (!area) { preview.textContent = ''; return; }
-  const driver = _drivers.find(d => d.area === area);
-  if (driver) {
-    preview.innerHTML = `<span style="color:#94a3b8">${driver.phone}</span>`;
-    preview.style.color = '#15803d';
-  } else {
-    preview.innerHTML = `אין נהג לאזור "${area}"`;
-    preview.style.color = '#b71c1c';
-  }
+  const driver = _drivers.find(d => d.id === id);
+  if (!driver) { preview.textContent = ''; return; }
+  preview.textContent = driver.phone || '';
+  preview.style.color = '#94a3b8';
 }
 
 let _orderMode = 'existing'; // 'existing' | 'walkin'
@@ -3855,7 +3856,8 @@ async function addOrderManual(sendNow = false) {
     : document.getElementById('o-quantity').value.trim();
   const order_date     = document.getElementById('o-date').value;
   const delivery_time  = document.getElementById('o-delivery-time').value;
-  const area           = document.getElementById('o-area').value;
+  const driverId       = parseInt(document.getElementById('o-area').value) || null;
+  const area           = (_drivers.find(d => d.id === driverId) || {}).area || '';
   const extrasSel    = document.getElementById('o-extras').value;
   const ureaQty      = document.getElementById('o-urea-qty').value;
   const productType  = document.getElementById('o-product-type').value;
@@ -3869,7 +3871,7 @@ async function addOrderManual(sendNow = false) {
   if (!quantity) return alert('יש למלא כמות');
   const res = await fetch('/api/orders', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ customer_id, customer_name, site_address, contact_name, contact_phone, quantity, order_date, delivery_time, area, extras, product: productType || 'סולר תחבורה', send_now: sendNow })
+    body: JSON.stringify({ customer_id, customer_name, site_address, contact_name, contact_phone, quantity, order_date, delivery_time, area, driver_id: driverId, extras, product: productType || 'סולר תחבורה', send_now: sendNow })
   });
   const data = await res.json();
   ['o-name','o-site','o-contact-name','o-contact-phone','o-quantity','o-date',

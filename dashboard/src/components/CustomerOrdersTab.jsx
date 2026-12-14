@@ -95,7 +95,7 @@ function PaymentMethodPicker({ value, onChange, style }) {
 }
 
 const EMPTY_ORDER = {
-  site_address: '', contact_name: '', contact_phone: '', quantity: '', order_date: '', area: '',
+  site_address: '', contact_name: '', contact_phone: '', quantity: '', order_date: '', area: '', driver_id: '',
   product: 'סולר תחבורה', delivery_time: '',
 };
 
@@ -219,8 +219,8 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
   );
   const completedOrders  = customerOrders.filter(o => o.status === 'הושלם').length;
   const customerRecurring = selectedId ? recurring.filter(r => r.customer_id === selectedId) : [];
-  const driverAreas       = [...new Set(drivers.map(d => d.area).filter(Boolean))];
-  const matchedDriver     = orderForm.area ? drivers.find(d => d.area === orderForm.area) : null;
+  const driverForArea     = area => String(drivers.find(d => d.area === area)?.id || '');
+  const matchedDriver     = drivers.find(d => String(d.id) === String(orderForm.driver_id)) || null;
 
   const syncAllCustomers = async () => {
     setSyncing(true);
@@ -505,6 +505,7 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
       quantity: '',
       order_date: todayISO(),
       area: selectedCustomer.area || '',
+      driver_id: driverForArea(selectedCustomer.area),
     });
     setOrderError('');
     setShowOrderForm(true);
@@ -528,6 +529,7 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
           quantity:      quickOrderForm.quantity,
           order_date:    quickOrderForm.order_date || todayISO(),
           area:          quickOrderForm.area || cust.area || '',
+          driver_id:     quickOrderForm.driver_id ? +quickOrderForm.driver_id : null,
           product:       quickOrderForm.product || 'סולר תחבורה',
           delivery_time: quickOrderForm.delivery_time || '',
         }),
@@ -558,6 +560,7 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
           quantity: orderForm.quantity,
           order_date: orderForm.order_date || todayISO(),
           area: orderForm.area,
+          driver_id: orderForm.driver_id ? +orderForm.driver_id : null,
           product: orderForm.product || 'סולר תחבורה',
           delivery_time: orderForm.delivery_time || '',
         }),
@@ -731,6 +734,7 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
                     contact_name:  cust.order_contact_name  || cust.contact_name  || '',
                     contact_phone: cust.order_contact_phone || cust.contact_phone || '',
                     area:          cust.area || '',
+                    driver_id:     driverForArea(cust.area),
                   }));
                 }}>
                 <option value="">— בחר לקוח מזדמן —</option>
@@ -777,11 +781,11 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
                 onChange={e => setQuickOrderForm(f => ({ ...f, order_date: e.target.value }))} />
             </div>
             <div>
-              <label style={{ fontSize: 11, fontWeight: 700, color: '#9ca3af', letterSpacing: 0.5, display: 'block', marginBottom: 6 }}>אזור</label>
-              <select style={{ ...inputStyle, background: '#fff' }} value={quickOrderForm.area}
-                onChange={e => setQuickOrderForm(f => ({ ...f, area: e.target.value }))}>
-                <option value="">-- בחר אזור --</option>
-                {driverAreas.map(a => <option key={a} value={a}>{a}</option>)}
+              <label style={{ fontSize: 11, fontWeight: 700, color: '#9ca3af', letterSpacing: 0.5, display: 'block', marginBottom: 6 }}>נהג</label>
+              <select style={{ ...inputStyle, background: '#fff' }} value={quickOrderForm.driver_id || ''}
+                onChange={e => setQuickOrderForm(f => ({ ...f, driver_id: e.target.value }))}>
+                <option value="">-- ללא נהג --</option>
+                {drivers.map(d => <option key={d.id} value={d.id}>{d.area ? `${d.name} | ${d.area}` : d.name}</option>)}
               </select>
             </div>
             <div>
@@ -1411,7 +1415,6 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
               )}
 
               {showOrderForm && (() => {
-                const orderAreaOptions = [...new Set([...driverAreas, selectedCustomer.area].filter(Boolean))];
                 return (
                   <div style={{ marginTop: 16, background: '#f8fafc', border: '1px solid #e9ecef', borderRadius: 10, padding: 16 }}>
                     <div className="grid-3-form" style={{ marginBottom: 14 }}>
@@ -1465,11 +1468,11 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
                           onChange={e => setOrderForm(f => ({ ...f, order_date: e.target.value }))} />
                       </div>
                       <div>
-                        <label style={{ fontSize: 11, fontWeight: 700, color: '#9ca3af', letterSpacing: 0.5, display: 'block', marginBottom: 6 }}>אזור (לשיוך נהג)</label>
-                        <select style={{ ...inputStyle, background: '#fff' }} value={orderForm.area}
-                          onChange={e => setOrderForm(f => ({ ...f, area: e.target.value }))}>
-                          <option value="">-- בחר אזור --</option>
-                          {orderAreaOptions.map(a => <option key={a} value={a}>{a}</option>)}
+                        <label style={{ fontSize: 11, fontWeight: 700, color: '#9ca3af', letterSpacing: 0.5, display: 'block', marginBottom: 6 }}>נהג</label>
+                        <select style={{ ...inputStyle, background: '#fff' }} value={orderForm.driver_id || ''}
+                          onChange={e => setOrderForm(f => ({ ...f, driver_id: e.target.value }))}>
+                          <option value="">-- ללא נהג --</option>
+                          {drivers.map(d => <option key={d.id} value={d.id}>{d.area ? `${d.name} | ${d.area}` : d.name}</option>)}
                         </select>
                       </div>
                       <div>
@@ -1489,13 +1492,11 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
                       </div>
                     </div>
 
-                    {orderForm.area && (
-                      <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 14, color: matchedDriver ? '#16a34a' : '#dc2626' }}>
-                        {matchedDriver
-                          ? `נהג משויך: ${matchedDriver.name} (${matchedDriver.phone})`
-                          : 'אין נהג רשום לאזור זה — ההזמנה תיווצר בלי שיוך נהג'}
-                      </div>
-                    )}
+                    <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 14, color: matchedDriver ? '#16a34a' : '#dc2626' }}>
+                      {matchedDriver
+                        ? `נהג משויך: ${matchedDriver.name}${matchedDriver.phone ? ` (${matchedDriver.phone})` : ''}`
+                        : 'לא נבחר נהג — ההזמנה תיווצר בלי שיוך נהג'}
+                    </div>
 
                     {orderError && <p style={{ color: '#dc2626', fontSize: 13, fontWeight: 600, marginBottom: 10 }}>{orderError}</p>}
                     <button onClick={handleAddOrder}

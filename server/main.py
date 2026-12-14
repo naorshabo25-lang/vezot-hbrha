@@ -1742,7 +1742,11 @@ async def add_order_manual(request: Request):
             c = conn.execute("SELECT * FROM customers WHERE id = ?", (customer_id,)).fetchone()
             if c:
                 area = c["area"]
-        driver = conn.execute("SELECT * FROM drivers WHERE area = ? LIMIT 1", (area,)).fetchone()
+        driver = None
+        if body.get("driver_id"):
+            driver = conn.execute("SELECT * FROM drivers WHERE id = ?", (body["driver_id"],)).fetchone()
+        if not driver:
+            driver = conn.execute("SELECT * FROM drivers WHERE area = ? LIMIT 1", (area,)).fetchone()
         driver_id = driver["id"] if driver else None
         from datetime import date as dt
         order_date = body.get("order_date") or dt.today().isoformat()
