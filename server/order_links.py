@@ -14,6 +14,12 @@ PUBLIC_URL = "https://vezot-fuel.com"
 PRODUCT = "סולר תחבורה"
 TIME_RANGES = ("07:00–09:00", "09:00–11:00", "11:00–13:00", "13:00–15:00", "15:00–17:00", "גמיש — כל שעה")
 MAX_DAYS_AHEAD = 60
+VEHICLES = ("טנדר (4X4)", "משאית (צינור ארוך עד 35 מטר)")
+
+
+def order_extras(vehicle: str, notes: str) -> str:
+    """שורת התוספות של ההזמנה: סוג הרכב והערות הלקוח. מוצגת לנהג בכרטיס ההזמנה."""
+    return " | ".join(p for p in (f"רכב: {vehicle}" if vehicle else "", f"הערות לקוח: {notes}" if notes else "") if p)
 
 router = APIRouter()
 notify_new_order = None  # main.py מציב כאן את שליחת ההתראה למנהל
@@ -161,7 +167,7 @@ def regular_order_info(token: str):
         contact = (last["contact_name"], last["contact_phone"])
     else:
         contact = (c["contact_name"], c["contact_phone"])
-    return {"status": "ok", "name": c["name"], "sites": sites, "product": PRODUCT, "time_ranges": TIME_RANGES,
+    return {"status": "ok", "name": c["name"], "sites": sites, "product": PRODUCT, "time_ranges": TIME_RANGES, "vehicles": VEHICLES,
             "contact_name": contact[0] or "", "contact_phone": contact[1] or "",
             "order_date": (today + timedelta(days=1)).isoformat(), "min_date": today.isoformat(),
             "max_date": (today + timedelta(days=MAX_DAYS_AHEAD)).isoformat()}
@@ -171,7 +177,7 @@ def regular_order_info(token: str):
 def submit_regular_order(token: str, body: dict = Body(...)):
     f = {k: str(body.get(k) or "").strip()[:300] for k in
          ("site", "other_address", "contact_name", "contact_phone", "quantity",
-          "order_date", "delivery_time", "notes")}
+          "order_date", "delivery_time", "notes", "vehicle")}
 
     def bad(detail):
         raise HTTPException(status_code=400, detail=detail)
@@ -185,6 +191,8 @@ def submit_regular_order(token: str, body: dict = Body(...)):
         bad("מספר טלפון לא תקין")
     if f["delivery_time"] not in TIME_RANGES:
         bad("נא לבחור טווח שעות")
+    if f["vehicle"] not in VEHICLES:
+        bad("נא לבחור סוג רכב")
     try:
         order_date = date.fromisoformat(f["order_date"])
     except ValueError:
@@ -221,10 +229,10 @@ def submit_regular_order(token: str, body: dict = Body(...)):
                                    driver_id, order_date, delivery_time, extras, sort_order, product)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
             (c["id"], c["name"], address, f["contact_name"], f["contact_phone"], str(int(quantity)), driver_id, iso,
-             f["delivery_time"], f"הערות לקוח: {f['notes']}" if f["notes"] else "", next_sort, PRODUCT))
+             f["delivery_time"], order_extras(f["vehicle"], f["notes"]), next_sort, PRODUCT))
     if notify_new_order:
         notify_new_order({
-            "customer_name": f"{c['name']} (קישור אישי) · {PRODUCT} · {f['delivery_time']}",
+            "customer_name": f"{c['name']} (קישור אישי) · {PRODUCT} · {f['delivery_time']} · {f['vehicle']}",
             "site_address": address, "quantity": str(int(quantity)), "order_date": iso,
             "driver_name": driver["name"] if driver else "לא שובץ",
         })

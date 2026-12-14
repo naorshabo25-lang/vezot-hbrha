@@ -163,6 +163,10 @@
           <div class="chips" id="times"></div>
         </div>
       </div>
+      <div class="row"><div class="field">
+        <label>סוג רכב לאספקה <span class="req">*</span></label>
+        <div class="chips" id="vehicles"></div>
+      </div></div>
       <div class="row">
         <div class="field">
           <label>אופן תשלום <span class="req">*</span></label>
@@ -181,7 +185,7 @@
   const token = location.pathname.split('/').filter(Boolean).pop();
   const base = isOpen ? '/order-form/open' : `/order-form/new/${encodeURIComponent(token)}`;
   const $ = id => document.getElementById(id);
-  const picked = { delivery_time: '', payment_method: '', product: '' };
+  const picked = { delivery_time: '', payment_method: '', product: '', vehicle: '' };
   let needQuantity = false;
 
   function showMessage(icon, title, text) {
@@ -235,6 +239,7 @@
         $('date-hint').innerHTML = `· אספקה בתאריך <bdi>${+d}/${+m}/${+y}</bdi>`;
       }
       chips('times', info.time_ranges, 'delivery_time');
+      chips('vehicles', info.vehicles, 'vehicle');
       chips('payments', info.payment_methods, 'payment_method');
       $('loading').style.display = 'none';
       $('form').style.display = '';
@@ -262,6 +267,7 @@
     if (needQuantity && !(parseInt(data.quantity) > 0)) return fail('נא להזין כמות בליטרים');
     if (isOpen && !data.order_date) return fail('נא לבחור תאריך אספקה');
     if (!data.delivery_time) return fail('נא לבחור טווח שעות להגעה');
+    if (!data.vehicle) return fail('נא לבחור סוג רכב');
     if (!data.payment_method) return fail('נא לבחור אופן תשלום');
 
     $('submit').disabled = true;

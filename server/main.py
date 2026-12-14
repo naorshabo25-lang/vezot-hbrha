@@ -1415,7 +1415,8 @@ def open_customer_form_info():
     today, tomorrow, last = _open_form_dates()
     return {"status": "ok", "open": True, "need_quantity": True, "products": LINK_PRODUCTS,
             "order_date": tomorrow.isoformat(), "min_date": today.isoformat(), "max_date": last.isoformat(),
-            "payment_methods": LINK_PAYMENT_METHODS, "time_ranges": LINK_TIME_RANGES}
+            "payment_methods": LINK_PAYMENT_METHODS, "time_ranges": LINK_TIME_RANGES,
+            "vehicles": order_links.VEHICLES}
 
 
 @app.post("/order-form/open")
@@ -1568,14 +1569,15 @@ def new_customer_form_info(token: str):
         return {"status": "used"}
     return {"status": "ok", "need_quantity": not link["quantity"], "order_date": link["order_date"],
             "product": link["product"] or "סולר תחבורה", "quantity": link["quantity"],
-            "payment_methods": LINK_PAYMENT_METHODS, "time_ranges": LINK_TIME_RANGES}
+            "payment_methods": LINK_PAYMENT_METHODS, "time_ranges": LINK_TIME_RANGES,
+            "vehicles": order_links.VEHICLES}
 
 
 def _validate_intake(body: dict) -> dict:
     import re
     f = {k: str(body.get(k) or "").strip() for k in
          ("full_name", "id_number", "city", "street", "contact_name", "contact_phone",
-          "delivery_time", "payment_method", "quantity", "notes", "product", "order_date")}
+          "delivery_time", "payment_method", "quantity", "notes", "product", "order_date", "vehicle")}
     missing = [k for k in ("full_name", "id_number", "city", "street", "contact_name",
                            "contact_phone", "delivery_time", "payment_method") if not f[k]]
     if missing:
@@ -1587,6 +1589,8 @@ def _validate_intake(body: dict) -> dict:
         raise HTTPException(status_code=400, detail="אמצעי תשלום לא תקין")
     if f["delivery_time"] not in LINK_TIME_RANGES:
         raise HTTPException(status_code=400, detail="טווח שעות לא תקין")
+    if f["vehicle"] not in order_links.VEHICLES:
+        raise HTTPException(status_code=400, detail="נא לבחור סוג רכב")
     if len(re.sub(r"\D", "", f["contact_phone"])) < 9:
         raise HTTPException(status_code=400, detail="מספר טלפון לא תקין")
     return f
@@ -1615,7 +1619,7 @@ def _create_intake(conn, f: dict, product: str, quantity: str, order_date: str):
              f["contact_name"], f["contact_phone"], f["id_number"], f["payment_method"]),
         ).lastrowid
     driver = conn.execute("SELECT * FROM drivers WHERE area = ? LIMIT 1", (f["city"],)).fetchone()
-    extras = f"הערות לקוח: {f['notes']}" if f["notes"] else ""
+    extras = order_links.order_extras(f["vehicle"], f["notes"])
     order_id = conn.execute(
         """INSERT INTO orders
            (customer_id, customer_name, site_address, contact_name, contact_phone, quantity,
@@ -1630,7 +1634,7 @@ def _create_intake(conn, f: dict, product: str, quantity: str, order_date: str):
 def _notify_intake(f: dict, product: str, quantity: str, order_date: str, driver):
     _notify_admin_new_order({
         "customer_name": f"{f['full_name']} (לקוח מזדמן — מילא טופס) · {product}"
-                         f" · {f['delivery_time']} · {f['payment_method']}",
+                         f" · {f['delivery_time']} · {f['vehicle']} · {f['payment_method']}",
         "site_address": f"{f['street']}, {f['city']}", "quantity": quantity, "order_date": order_date,
         "driver_name": driver["name"] if driver else "",
     })

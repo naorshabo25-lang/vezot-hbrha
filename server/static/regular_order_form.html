@@ -110,6 +110,10 @@
         <label>טווח שעות להגעה <span class="req">*</span></label>
         <div class="chips" id="times"></div>
       </div></div>
+      <div class="row"><div class="field">
+        <label>סוג רכב לאספקה <span class="req">*</span></label>
+        <div class="chips" id="vehicles"></div>
+      </div></div>
 
       <p class="section">כתובת אספקה</p>
       <div class="row">
@@ -146,7 +150,7 @@
 <script>
   const base = location.pathname.replace(/\/$/, '');
   const $ = id => document.getElementById(id);
-  const picked = { delivery_time: '', site: '' };
+  const picked = { delivery_time: '', site: '', vehicle: '' };
 
   function showMessage(icon, title, text, again) {
     $('form').style.display = 'none';
@@ -215,6 +219,7 @@
     $('customer').textContent = info.name;
     $('product').textContent = info.product;
     chips('times', info.time_ranges.map(t => [t, t]), 'delivery_time');
+    chips('vehicles', info.vehicles.map(v => [v, v]), 'vehicle');
     siteList(info.sites);
     Object.assign($('order_date'), { value: info.order_date, min: info.min_date, max: info.max_date });
     $('contact_name').value = info.contact_name;
@@ -237,6 +242,7 @@
     if (!(Number(data.quantity.replace(/,/g, '')) > 0)) return fail('נא להזין כמות בליטרים');
     if (!data.order_date) return fail('נא לבחור תאריך אספקה');
     if (!data.delivery_time) return fail('נא לבחור טווח שעות');
+    if (!data.vehicle) return fail('נא לבחור סוג רכב');
     if (!data.site) return fail('נא לבחור כתובת אספקה');
     if (data.site === 'other' && !data.other_address) return fail('נא למלא כתובת אספקה');
     if (!data.contact_name) return fail('נא למלא שם איש קשר');
