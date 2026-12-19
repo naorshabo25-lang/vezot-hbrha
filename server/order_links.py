@@ -50,8 +50,11 @@ def handle_link_command(message: str) -> str | None:
     if not match:
         return None
     name = (match.group(1) or "").strip()
+    if name in ("פרטי", "לקוח פרטי", "ללקוח פרטי", "לפרטי"):
+        return f"🏠 קישור ללקוח פרטי:\n{PUBLIC_URL}/order-form/private"
     if not name:
         return (f"🔗 קישור ללקוח מזדמן:\n{PUBLIC_URL}/order-form/open\n\n"
+                f"🏠 קישור ללקוח פרטי:\n{PUBLIC_URL}/order-form/private\n\n"
                 "לקישור אישי של לקוח קבוע כתוב: *קישור <שם הלקוח>*")
     with get_db() as conn:
         rows = conn.execute(

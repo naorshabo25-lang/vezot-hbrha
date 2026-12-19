@@ -255,6 +255,9 @@ def _new_order_message(order: dict, source: str = "") -> str:
     payment = o.get("payment_method") or o.get("customer_payment")
     if payment:
         lines.append(f"💳 תשלום: {payment}")
+    if o.get("is_private"):
+        lines.append(f"🧾 חשבונית למייל: {o['customer_email']}" if o.get("customer_email")
+                     else f"🧾 חשבונית בוואטסאפ: {o.get('contact_phone') or '—'}")
     lines.append(f"🚛 נהג: {o['driver_name']}" if o.get("driver_name") else "⚠️ לא שובץ נהג — יש לשבץ ידנית")
     return "\n".join(lines)
 
@@ -265,7 +268,8 @@ def _notify_admin_new_order(order_info: dict):
         with get_db() as conn:
             settings = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM settings").fetchall()}
             # ההזמנה שנשמרה: לפי מספר, או האחרונה עם אותו לקוח וכתובת (נקרא מיד אחרי השמירה)
-            select = """SELECT o.*, d.name AS driver_name, c.id_number, c.payment_method AS customer_payment
+            select = """SELECT o.*, d.name AS driver_name, c.id_number, c.payment_method AS customer_payment,
+                               c.email AS customer_email, c.is_private
                         FROM orders o LEFT JOIN drivers d ON d.id=o.driver_id
                         LEFT JOIN customers c ON c.id=o.customer_id"""
             if order_info.get("order_id"):
@@ -1484,6 +1488,16 @@ async def submit_open_customer_form(request: Request):
     if body.get("website"):  # שדה מלכודת לבוטים
         return {"ok": True}
     f = _validate_intake(body)
+    qty = _check_open_order(f)
+    with get_db() as conn:
+        _, order_id, _ = _create_intake(conn, f, f["product"], str(qty), f["order_date"])
+    _notify_admin_new_order({"order_id": order_id, "source": "לקוח מזדמן מילא טופס"})
+    return {"ok": True}
+
+
+def _check_open_order(f: dict) -> int:
+    """מוצר, כמות ותאריך בטופס שהלקוח בוחר בעצמו. מחזיר את הכמות ומנרמל את התאריך."""
+    from datetime import date as _date_o
     if f["product"] not in LINK_PRODUCTS:
         raise HTTPException(status_code=400, detail="נא לבחור מוצר")
     try:
@@ -1492,7 +1506,6 @@ async def submit_open_customer_form(request: Request):
             raise ValueError
     except ValueError:
         raise HTTPException(status_code=400, detail="נא להזין כמות בליטרים")
-    from datetime import date as _date_o
     today, _, last = _open_form_dates()
     try:
         chosen = _date_o.fromisoformat(f["order_date"])
@@ -1501,15 +1514,42 @@ async def submit_open_customer_form(request: Request):
     if not chosen or not (today <= chosen <= last):
         raise HTTPException(status_code=400, detail="תאריך אספקה לא תקין")
     f["order_date"] = chosen.isoformat()
+    return qty
+
+
+# קישור ללקוח פרטי — בלי איש קשר נפרד; ת.ז ומייל לחשבונית (בלי מייל: חשבונית בוואטסאפ)
+@app.get("/order-form/private", response_class=HTMLResponse)
+def private_customer_form():
+    return FileResponse("static/private_order_form.html", headers=NO_CACHE)
+
+
+@app.get("/order-form/private/info")
+def private_customer_form_info():
+    return open_customer_form_info()
+
+
+@app.post("/order-form/private")
+async def submit_private_customer_form(request: Request):
+    import re
+    body = await request.json()
+    if body.get("website"):  # שדה מלכודת לבוטים
+        return {"ok": True}
+    phone = str(body.get("phone") or "").strip()
+    f = _validate_intake({**body, "contact_name": body.get("full_name"), "contact_phone": phone})
+    email = str(body.get("email") or "").strip()[:120]
+    if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise HTTPException(status_code=400, detail="כתובת המייל לא תקינה")
+    qty = _check_open_order(f)
     with get_db() as conn:
-        _, order_id, _ = _create_intake(conn, f, f["product"], str(qty), f["order_date"])
-    _notify_admin_new_order({"order_id": order_id, "source": "לקוח מזדמן מילא טופס"})
+        customer_id, order_id, _ = _create_intake(conn, f, f["product"], str(qty), f["order_date"])
+        conn.execute("UPDATE customers SET email=?, is_private='1' WHERE id=?", (email, customer_id))
+    _notify_admin_new_order({"order_id": order_id, "source": "לקוח פרטי"})
     return {"ok": True}
 
 
 @app.get("/api/customer-links/permanent")
 def permanent_customer_link():
-    return {"url": f"{PROD_URL}/order-form/open"}
+    return {"url": f"{PROD_URL}/order-form/open", "private_url": f"{PROD_URL}/order-form/private"}
 
 
 @app.get("/order-form/{customer_id}", response_class=HTMLResponse)

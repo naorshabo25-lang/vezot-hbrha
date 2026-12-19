@@ -1232,7 +1232,7 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
                         <h2 style={{ fontSize: 17, fontWeight: 800, color: '#1e2d3d', margin: 0 }}>{selectedCustomer.name}</h2>
                         {selectedCustomer.customer_type === 'חורף' && (
                           <span style={{ fontSize: 11, fontWeight: 700, color: '#1d4ed8', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 20, padding: '2px 10px' }}>
-                            ❄️ {selectedCustomer.agent_name ? `סוכן: ${selectedCustomer.agent_name}` : 'מזדמן'}
+                            {selectedCustomer.is_private ? '🏠 לקוח פרטי' : `❄️ ${selectedCustomer.agent_name ? `סוכן: ${selectedCustomer.agent_name}` : 'מזדמן'}`}
                           </span>
                         )}
                       </div>
