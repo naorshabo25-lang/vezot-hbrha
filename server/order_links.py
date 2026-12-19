@@ -9,6 +9,7 @@ from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse
 
 from database import get_db
+import zones
 
 PUBLIC_URL = "https://vezot-fuel.com"
 PRODUCT = "סולר תחבורה"
@@ -215,10 +216,10 @@ def submit_regular_order(token: str, body: dict = Body(...)):
             address, area = site["address"], site["area"]
         # בכתובת חופשית האזור לא ידוע, לכן הנהג נקבע ידנית
         driver = None
-        if site.get("driver_id"):  # אתר מהעבר: הנהג שסיפק שם לאחרונה
+        if zones.keep_previous_driver(conn, site.get("driver_id"), area, address):  # הנהג שסיפק שם לאחרונה
             driver = conn.execute("SELECT * FROM drivers WHERE id=?", (site["driver_id"],)).fetchone()
-        elif area:
-            driver = conn.execute("SELECT * FROM drivers WHERE area=? LIMIT 1", (area,)).fetchone()
+        elif f["site"] != "other" or zones.is_jerusalem(address):
+            driver = zones.pick_driver(conn, area if f["site"] != "other" else "ירושלים", address)
         driver_id = driver["id"] if driver else None
         iso = order_date.isoformat()
         next_sort = conn.execute(

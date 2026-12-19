@@ -1,5 +1,6 @@
 from datetime import date as _date
 from database import get_db
+import zones
 
 
 def _weekday_index(date_str: str) -> int:
@@ -49,16 +50,16 @@ def materialize_recurring_orders(target_date: str) -> int:
                 (t["customer_name"], t["site_address"], target_date),
             ).fetchone()
 
-            if prev and prev["driver_id"]:
+            if prev and zones.keep_previous_driver(conn, prev["driver_id"], t["area"], t["site_address"]):
                 driver_id    = prev["driver_id"]
                 delivery_time = prev["delivery_time"] or ""
                 extras        = prev["extras"] or ""
             else:
                 # fallback: שייך לפי אזור
-                driver = conn.execute("SELECT * FROM drivers WHERE area = ?", (t["area"],)).fetchone()
+                driver = zones.pick_driver(conn, t["area"], t["site_address"])
                 driver_id     = driver["id"] if driver else None
-                delivery_time = ""
-                extras        = ""
+                delivery_time = prev["delivery_time"] if prev else ""
+                extras        = prev["extras"] if prev else ""
 
             contact_name  = t["contact_name"]  or (prev["contact_name"]  if prev else "") or ""
             contact_phone = t["contact_phone"] or (prev["contact_phone"] if prev else "") or ""

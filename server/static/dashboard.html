@@ -3734,7 +3734,7 @@ function fillCustomerData() {
   document.getElementById('o-site').value = c.site_address || '';
   document.getElementById('o-contact-name').value  = c.last_order_contact_name  || c.order_contact_name  || c.contact_name  || '';
   document.getElementById('o-contact-phone').value = c.last_order_contact_phone || c.order_contact_phone || c.contact_phone || '';
-  selectDriverForArea(c.area);
+  selectDriverForArea(c.area, c.site_address);
 }
 
 // לקוח מזדמן: הרשימה לא מוצגת. מקלידים שם, ורק לקוח רשום שמתאים עולה כהצעה וממלא את פרטיו
@@ -3788,14 +3788,19 @@ function pickWalkin(i) {
   document.getElementById('o-walkin-site').value  = c.site_address || '';
   document.getElementById('o-contact-name').value  = c.last_order_contact_name || c.order_contact_name || c.contact_name || '';
   document.getElementById('o-contact-phone').value = c.last_order_contact_phone || c.order_contact_phone || c.contact_phone || '';
-  if (c.area) selectDriverForArea(c.area);
+  selectDriverForArea(c.area, c.site_address);
   hideWalkinSuggest();
 }
 
-// בחירת לקוח מציעה את הנהג הראשון באזור שלו; אפשר להחליף לכל נהג אחר
-function selectDriverForArea(area) {
-  const d = _drivers.find(x => x.area === area);
-  document.getElementById('o-area').value = d ? d.id : '';
+// בחירת לקוח מציעה נהג לפי האזור והכתובת (כולל אזורי ירושלים); אפשר להחליף לכל נהג אחר
+async function selectDriverForArea(area, address) {
+  try {
+    const r = await fetch(`/api/zones/check?area=${encodeURIComponent(area || '')}&address=${encodeURIComponent(address || '')}`);
+    const d = await r.json();
+    document.getElementById('o-area').value = d.driver_id || '';
+  } catch (e) {
+    document.getElementById('o-area').value = '';
+  }
   previewDriver();
 }
 

@@ -16,6 +16,7 @@ from whatsapp import (send_whatsapp_message, send_quantity_list, send_area_list,
 from scheduler import start_scheduler, reschedule, reschedule_admin
 from personal_assistant import handle_personal_assistant_message
 import order_links
+import zones
 from quote_assistant import (
     cleanup_quote_pdf,
     handle_quote_message,
@@ -66,35 +67,9 @@ def _tanker_vol(driver) -> int:
         return 0
 
 
-def assign_driver(conn, area: str, quantity_str: str):
-    """
-    מחזיר נהג מתאים לפי אזור וכמות.
-    כלל מיוחד: ירושלים + מעל 400 ליטר → מעדיף את 'ישראל מזרחי'.
-    """
-    qty_lower = _parse_quantity_lower(quantity_str)
-    drivers   = conn.execute("SELECT * FROM drivers").fetchall()
-
-    # סנן נהגים שפועלים באזור הנדרש
-    def serves_area(d):
-        return any(area.strip() in a.strip() for a in d["area"].split(","))
-
-    candidates = [d for d in drivers if serves_area(d)]
-    if not candidates:
-        candidates = drivers  # fallback: כל הנהגים
-
-    # כלל מיוחד: ירושלים + מעל 400 ליטר → ישראל מזרחי
-    if "ירושלים" in area and qty_lower >= 400:
-        israel = next((d for d in candidates if "ישראל מזרחי" in d["name"]), None)
-        if israel:
-            return israel
-
-    # העדף נהג שמיכליתו מספיקה לכמות — הקטנה שמתאימה (יעילות)
-    fitting = [d for d in candidates if _tanker_vol(d) >= qty_lower]
-    if fitting:
-        return min(fitting, key=_tanker_vol)
-
-    # אם אין — קח בעל המיכלית הגדולה ביותר
-    return max(candidates, key=_tanker_vol) if candidates else None
+def assign_driver(conn, area: str, quantity_str: str, address: str = ""):
+    """נהג לפי אזור, כתובת (אזורי ירושלים) וכמות. כלל: ירושלים + מעל 400 ליטר → ישראל מזרחי."""
+    return zones.pick_driver(conn, area, address, quantity=quantity_str)
 
 
 from fastapi.middleware.cors import CORSMiddleware
@@ -877,7 +852,7 @@ async def receive_message(request: Request):
                 cphone     = info.get("contact_phone") or customer["contact_phone"] or ""
                 city       = customer["area"] or "ירושלים"
                 with get_db() as conn:
-                    driver = assign_driver(conn, city, qty_str)
+                    driver = assign_driver(conn, city, qty_str, address)
                     driver_id = driver["id"] if driver else None
                     conn.execute(
                         """INSERT INTO orders
@@ -1126,7 +1101,7 @@ async def receive_message(request: Request):
                 address    = row["address"]
                 order_date = row["order_date"] or (dt.today() + timedelta(days=1)).isoformat()
                 dtime      = row["delivery_time"] or ""
-                driver     = assign_driver(conn, city, quantity)
+                driver     = assign_driver(conn, city, quantity, address)
                 driver_id  = driver["id"] if driver else None
                 conn.execute(
                     """INSERT INTO orders
@@ -1195,7 +1170,7 @@ async def receive_message(request: Request):
             order_date = row["order_date"] or (dt.today() + timedelta(days=1)).isoformat()
             dtime      = row["delivery_time"] or ""
             cname      = row["contact_name"] or ""
-            driver     = assign_driver(conn, city, quantity)
+            driver     = assign_driver(conn, city, quantity, address)
             driver_id  = driver["id"] if driver else None
             conn.execute(
                 """INSERT INTO orders
@@ -1431,6 +1406,49 @@ def delete_quote(qid: int):
 order_links.notify_new_order = _notify_admin_new_order
 app.include_router(order_links.router)
 
+# ── אזורי ירושלים ─────────────────────────────────────────────────────────────
+
+@app.get("/api/zones")
+def get_zones():
+    with get_db() as conn:
+        drivers = conn.execute("SELECT id, name, area FROM drivers ORDER BY name").fetchall()
+        return {
+            "zones": zones.ZONES,
+            "neighborhoods": zones.get_neighborhoods(conn),
+            "drivers": [{"id": d["id"], "name": d["name"], "area": d["area"],
+                         "zones": [z for z in zones.ZONES if z in zones.driver_areas(d)]} for d in drivers],
+            "active": zones.zoning_active(drivers),
+            "unresolved": zones.unresolved_customers(conn),
+        }
+
+
+@app.post("/api/zones")
+async def save_zones(request: Request):
+    body = await request.json()
+    with get_db() as conn:
+        if "neighborhoods" in body:
+            zones.set_neighborhoods(conn, body["neighborhoods"])
+        if "drivers" in body:
+            chosen = {int(did): set(zs) & set(zones.ZONES) for did, zs in body["drivers"].items()}
+            for d in conn.execute("SELECT id, area FROM drivers").fetchall():
+                if d["id"] not in chosen:
+                    continue
+                # שומרים את שאר האזורים של הנהג (מודיעין, בית שמש...) ומחליפים רק את אזורי ירושלים
+                others = [a for a in zones.driver_areas(d) if a not in zones.ZONES]
+                new = others + [z for z in zones.ZONES if z in chosen[d["id"]]]
+                conn.execute("UPDATE drivers SET area=? WHERE id=?", (", ".join(new), d["id"]))
+    return get_zones()
+
+
+@app.get("/api/zones/check")
+def check_zone(area: str = "", address: str = ""):
+    """לאיזה אזור שייכת כתובת ואיזה נהג ישובץ. משמש גם את טופסי ההזמנה."""
+    with get_db() as conn:
+        driver = zones.pick_driver(conn, area, address)
+        return {"zone": zones.zone_of(conn, address, area), "jerusalem": zones.is_jerusalem(area, address),
+                "driver_id": driver["id"] if driver else None, "driver_name": driver["name"] if driver else ""}
+
+
 # ── Order Form ────────────────────────────────────────────────────────────────
 
 @app.get("/order-form/logo.jpeg")
@@ -1515,9 +1533,7 @@ def submit_order(
         if not customer:
             raise HTTPException(status_code=404, detail="לקוח לא נמצא")
 
-        driver = conn.execute(
-            "SELECT * FROM drivers WHERE area = ? LIMIT 1", (customer["area"],)
-        ).fetchone()
+        driver = zones.pick_driver(conn, customer["area"], site_address)
         driver_id = driver["id"] if driver else None
 
         conn.execute(
@@ -1659,7 +1675,7 @@ def _create_intake(conn, f: dict, product: str, quantity: str, order_date: str):
             (f["full_name"], f["contact_phone"], f["city"], address, f["contact_name"], f["contact_phone"],
              f["contact_name"], f["contact_phone"], f["id_number"], f["payment_method"]),
         ).lastrowid
-    driver = conn.execute("SELECT * FROM drivers WHERE area = ? LIMIT 1", (f["city"],)).fetchone()
+    driver = zones.pick_driver(conn, f["city"], address)
     extras = order_links.order_extras(f["vehicle"], f["notes"])
     order_id = conn.execute(
         """INSERT INTO orders
@@ -1745,8 +1761,8 @@ async def add_order_manual(request: Request):
         driver = None
         if body.get("driver_id"):
             driver = conn.execute("SELECT * FROM drivers WHERE id = ?", (body["driver_id"],)).fetchone()
-        if not driver:
-            driver = conn.execute("SELECT * FROM drivers WHERE area = ? LIMIT 1", (area,)).fetchone()
+        if not driver and not body.get("driver_id"):
+            driver = zones.pick_driver(conn, area, body.get("site_address", ""))
         driver_id = driver["id"] if driver else None
         from datetime import date as dt
         order_date = body.get("order_date") or dt.today().isoformat()
@@ -1940,8 +1956,7 @@ async def update_order(order_id: int, request: Request):
         if "driver_id" in body:
             driver_id = body["driver_id"]  # ישירות מהטופס
         else:
-            area = body.get("area", "")
-            driver = conn.execute("SELECT id FROM drivers WHERE area = ? LIMIT 1", (area,)).fetchone()
+            driver = zones.pick_driver(conn, body.get("area", ""), body.get("site_address", ""))
             driver_id = driver["id"] if driver else None
         conn.execute(
             """UPDATE orders SET

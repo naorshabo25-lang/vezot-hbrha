@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import ZonesCard from './ZonesCard';
 
 const API = (window.location.port === '5173' || window.location.port === '5174') ? `http://${window.location.hostname}:8000` : '';
 
@@ -225,6 +226,12 @@ export default function SettingsTab() {
           placeholder="https://www.bdind.co.il/search?q={name}"
           value={settings.biz_info_url}
           onChange={e => setSettings(s => ({ ...s, biz_info_url: e.target.value }))} />
+      </Card>
+
+      {/* אזורי ירושלים — נשמר בנפרד */}
+      <Card>
+        <h2 style={{ fontSize: 15, fontWeight: 800, color: '#1e2d3d', marginBottom: 10 }}>🗺️ אזורי ירושלים ושיבוץ נהגים</h2>
+        <ZonesCard />
       </Card>
 
       {/* כפתור שמירה */}

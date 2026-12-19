@@ -219,7 +219,12 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
   );
   const completedOrders  = customerOrders.filter(o => o.status === 'הושלם').length;
   const customerRecurring = selectedId ? recurring.filter(r => r.customer_id === selectedId) : [];
-  const driverForArea     = area => String(drivers.find(d => d.area === area)?.id || '');
+  // הנהג המוצע לפי אזור הלקוח והכתובת (כולל אזורי ירושלים); אפשר להחליף בטופס
+  const suggestDriver = (area, address, setForm) =>
+    fetch(`${API}/api/zones/check?area=${encodeURIComponent(area || '')}&address=${encodeURIComponent(address || '')}`)
+      .then(r => r.ok ? r.json() : null)
+      .then(d => d && setForm(f => ({ ...f, driver_id: d.driver_id ? String(d.driver_id) : '' })))
+      .catch(() => {});
   const matchedDriver     = drivers.find(d => String(d.id) === String(orderForm.driver_id)) || null;
 
   const syncAllCustomers = async () => {
@@ -505,8 +510,9 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
       quantity: '',
       order_date: todayISO(),
       area: selectedCustomer.area || '',
-      driver_id: driverForArea(selectedCustomer.area),
+      driver_id: '',
     });
+    suggestDriver(selectedCustomer.area, selectedCustomer.site_address, setOrderForm);
     setOrderError('');
     setShowOrderForm(true);
   };
@@ -734,8 +740,9 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
                     contact_name:  cust.order_contact_name  || cust.contact_name  || '',
                     contact_phone: cust.order_contact_phone || cust.contact_phone || '',
                     area:          cust.area || '',
-                    driver_id:     driverForArea(cust.area),
+                    driver_id:     '',
                   }));
+                  if (cust) suggestDriver(cust.area, cust.site_address, setQuickOrderForm);
                 }}>
                 <option value="">— בחר לקוח מזדמן —</option>
                 {winterCustomers.map(c => (
@@ -1348,6 +1355,9 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
                         onChange={e => setSiteForm(f => ({ ...f, city: e.target.value }))}>
                         <option value=''>בחר אזור...</option>
                         <option value='ירושלים'>ירושלים והסביבה</option>
+                        <option value='ירושלים צפון'>ירושלים צפון</option>
+                        <option value='ירושלים מערב'>ירושלים מערב</option>
+                        <option value='ירושלים דרום'>ירושלים דרום</option>
                         <option value='מודיעין'>מודיעין</option>
                         <option value='מעלה אדומים'>מעלה אדומים</option>
                         <option value='בית שמש'>בית שמש</option>
@@ -1422,7 +1432,7 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
                         <label style={{ fontSize: 11, fontWeight: 700, color: '#9ca3af', letterSpacing: 0.5, display: 'block', marginBottom: 6 }}>כתובת אתר *</label>
                         {sites.length > 0 ? (
                           <select style={{ ...inputStyle, background: '#fff' }} value={orderForm.site_address}
-                            onChange={e => setOrderForm(f => ({ ...f, site_address: e.target.value }))}>
+                            onChange={e => { setOrderForm(f => ({ ...f, site_address: e.target.value })); suggestDriver(selectedCustomer.area, e.target.value, setOrderForm); }}>
                             {selectedCustomer.site_address && (
                               <option value={selectedCustomer.site_address}>{selectedCustomer.site_address} (ראשי)</option>
                             )}
