@@ -259,6 +259,8 @@ def _new_order_message(order: dict, source: str = "") -> str:
         lines.append(f"🧾 חשבונית למייל: {o['customer_email']}" if o.get("customer_email")
                      else f"🧾 חשבונית בוואטסאפ: {o.get('contact_phone') or '—'}")
     lines.append(f"🚛 נהג: {o['driver_name']}" if o.get("driver_name") else "⚠️ לא שובץ נהג — יש לשבץ ידנית")
+    if o.get("contact_phone"):
+        lines.append(f"\n💬 לשליחת מחיר וסיכום ללקוח השב: *מחיר {o['id']} <מחיר לליטר כולל מע״מ>*")
     return "\n".join(lines)
 
 

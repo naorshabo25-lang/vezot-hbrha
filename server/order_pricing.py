@@ -1,0 +1,87 @@
+"""מחיר להזמנה וסיכום ללקוח: המנהל כותב לבוט "מחיר 12 7.40" (מחיר לליטר כולל מע"מ),
+המחיר נשמר בהזמנה, וללקוח נשלח סיכום הזמנה בוואטסאפ."""
+import re
+from datetime import datetime
+
+from database import get_db
+
+VAT = 0.18
+SUMMARY_TEMPLATE = "order_summary"  # תבנית Utility בעברית עם 4 משתנים, ראה summary_params
+_DAYS = ("שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת", "ראשון")
+_COMMAND = re.compile(r"מחיר\s*(?:להזמנה\s*)?#?(\d+)\s+(\d+(?:[.,]\d+)?)\s*(?:₪|ש\"?ח)?")
+
+
+def _phone(p: str) -> str:
+    p = "".join(ch for ch in (p or "") if ch.isdigit())
+    if p.startswith("9720"):
+        return "972" + p[4:]
+    return "972" + p[1:] if p.startswith("0") else p
+
+
+def _liters(quantity: str):
+    q = str(quantity or "").replace(",", "").strip()
+    return int(q) if q.isdigit() else None
+
+
+def _money(x: float) -> str:
+    return f"{x:,.2f}"
+
+
+def summary_params(o: dict, price: float) -> list:
+    """המשתנים של התבנית: שם, פרטי ההזמנה, מחיר לליטר, סה"כ משוער. בלי שורות חדשות (מגבלת וואטסאפ)."""
+    product = o.get("product") or "סולר תחבורה"
+    when = ""
+    try:
+        d = datetime.strptime(o["order_date"], "%Y-%m-%d")
+        when = f"ביום {_DAYS[d.weekday()]} {d.day}/{d.month}"
+    except (TypeError, ValueError, KeyError):
+        pass
+    if o.get("delivery_time"):
+        when += f" בין {o['delivery_time']}"
+    details = f"{product}, {o['quantity']} ליטר" + (f", {when.strip()}" if when else "") + f", לכתובת {o['site_address']}"
+    liters = _liters(o["quantity"])
+    total = _money(liters * price) if liters else "לפי הכמות שתסופק"
+    return [o["customer_name"], details, _money(price), total]
+
+
+def summary_text(params: list) -> str:
+    name, details, price, total = params
+    return (f"שלום {name}, תודה שהזמנתם מוזאת הברכה דלקים 🙏\n\n"
+            f"📋 *סיכום ההזמנה*\n{details}\n\n"
+            f"💰 מחיר לליטר: {price} ₪ כולל מע״מ\n"
+            f"🧾 סה״כ משוער: {total} ₪ (לפי הכמות שתסופק בפועל)\n\n"
+            "לשאלות: 02-5094000")
+
+
+def handle_price_command(message: str):
+    """מחזיר תשובה למנהל, או None אם ההודעה אינה פקודת מחיר."""
+    from whatsapp import send_template_message, send_whatsapp_message
+    m = _COMMAND.fullmatch(message.strip())
+    if not m:
+        return None
+    order_id, price = int(m.group(1)), float(m.group(2).replace(",", "."))
+    if price <= 0 or price > 100:
+        return "⚠️ המחיר צריך להיות מחיר לליטר כולל מע״מ, למשל: *מחיר 12 7.40*"
+    with get_db() as conn:
+        row = conn.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
+        if not row:
+            return f"לא מצאתי הזמנה מספר {order_id}."
+        o = dict(row)
+        liters = _liters(o["quantity"])
+        before_vat = round(price / (1 + VAT), 4)
+        # בטבלת ההזמנות המחיר נשמר לפני מע"מ, כמו בפאנל התשלום
+        conn.execute("UPDATE orders SET price_per_liter=?, price_before_vat=? WHERE id=?",
+                     (before_vat, round(before_vat * liters, 2) if liters else 0, order_id))
+    to = _phone(o.get("contact_phone"))
+    if not to:
+        return f"✅ המחיר נשמר להזמנה #{order_id}, אבל אין טלפון ללקוח — הסיכום לא נשלח."
+    params = summary_params(o, price)
+    sent = send_template_message(to, SUMMARY_TEMPLATE, params)
+    how = "תבנית"
+    if not sent:
+        sent = send_whatsapp_message(to, summary_text(params))
+        how = "הודעה רגילה — תגיע רק אם הלקוח כתב לבוט ב-24 השעות האחרונות"
+    total = f" · סה״כ משוער {params[3]} ₪" if liters else ""
+    if not sent:
+        return f"✅ המחיר נשמר להזמנה #{order_id} ({params[2]} ₪ לליטר{total}), אבל השליחה ללקוח נכשלה."
+    return f"✅ המחיר נשמר ונשלח ללקוח {o['customer_name']} ({params[2]} ₪ לליטר{total}) [{how}]"

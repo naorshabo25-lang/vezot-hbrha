@@ -3,6 +3,7 @@ from datetime import datetime
 
 from database import get_db
 from order_links import handle_link_command
+from order_pricing import handle_price_command
 from reminders import format_when, now_il, parse_reminder
 
 
@@ -123,8 +124,13 @@ def handle_personal_assistant_message(phone: str, text: str) -> str | None:
             "• בוצע 3 — סימון משימה כהושלמה\n"
             "• קישור <שם לקוח> — קישור הזמנה אישי ללקוח קבוע\n"
             "• קישור — קישור ללקוח מזדמן\n"
+            "• מחיר 12 7.40 — מחיר לליטר כולל מע״מ להזמנה 12, ושליחת סיכום ללקוח\n"
             "• הצעת מחיר — יצירת PDF ושליחתו אליך בלבד"
         )
+
+    price_reply = handle_price_command(message)
+    if price_reply is not None:
+        return price_reply
 
     link_reply = handle_link_command(message)
     if link_reply is not None:
