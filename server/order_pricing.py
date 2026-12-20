@@ -1,5 +1,6 @@
 """מחיר להזמנה וסיכום ללקוח: המנהל כותב לבוט "מחיר 12 7.40" (מחיר לליטר כולל מע"מ),
-המחיר נשמר בהזמנה, וללקוח נשלח סיכום הזמנה בוואטסאפ."""
+המחיר נשמר בהזמנה, וללקוח נשלח סיכום בתבנית order_summary. כל עוד התבנית לא מאושרת,
+הסיכום נשלח למנהל להעברה ידנית."""
 import re
 from datetime import datetime
 
@@ -16,6 +17,12 @@ def _phone(p: str) -> str:
     if p.startswith("9720"):
         return "972" + p[4:]
     return "972" + p[1:] if p.startswith("0") else p
+
+
+def _admin_phone() -> str:
+    with get_db() as conn:
+        row = conn.execute("SELECT value FROM settings WHERE key='admin_phone'").fetchone()
+    return _phone(row["value"]) if row else ""
 
 
 def _liters(quantity: str):
@@ -76,12 +83,11 @@ def handle_price_command(message: str):
     if not to:
         return f"✅ המחיר נשמר להזמנה #{order_id}, אבל אין טלפון ללקוח — הסיכום לא נשלח."
     params = summary_params(o, price)
-    sent = send_template_message(to, SUMMARY_TEMPLATE, params)
-    how = "תבנית"
-    if not sent:
-        sent = send_whatsapp_message(to, summary_text(params))
-        how = "הודעה רגילה — תגיע רק אם הלקוח כתב לבוט ב-24 השעות האחרונות"
     total = f" · סה״כ משוער {params[3]} ₪" if liters else ""
-    if not sent:
-        return f"✅ המחיר נשמר להזמנה #{order_id} ({params[2]} ₪ לליטר{total}), אבל השליחה ללקוח נכשלה."
-    return f"✅ המחיר נשמר ונשלח ללקוח {o['customer_name']} ({params[2]} ₪ לליטר{total}) [{how}]"
+    if send_template_message(to, SUMMARY_TEMPLATE, params):
+        return f"✅ המחיר נשמר והסיכום נשלח ללקוח {o['customer_name']} ({params[2]} ₪ לליטר{total})"
+    # עד שתבנית order_summary תאושר ב-Meta: הסיכום חוזר למנהל, והוא מעביר אותו ללקוח
+    local = "0" + to[3:] if to.startswith("972") else to
+    send_whatsapp_message(_admin_phone(), summary_text(params))
+    return (f"✅ המחיר נשמר להזמנה #{order_id} ({params[2]} ₪ לליטר{total}).\n"
+            f"👆 הסיכום ללקוח נמצא בהודעה הקודמת — העבר אותו ל{o['customer_name']} ({local}).")
