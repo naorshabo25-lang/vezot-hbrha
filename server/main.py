@@ -259,7 +259,8 @@ def _new_order_message(order: dict, source: str = "") -> str:
         lines.append(f"🧾 חשבונית למייל: {o['customer_email']}" if o.get("customer_email")
                      else f"🧾 חשבונית בוואטסאפ: {o.get('contact_phone') or '—'}")
     lines.append(f"🚛 נהג: {o['driver_name']}" if o.get("driver_name") else "⚠️ לא שובץ נהג — יש לשבץ ידנית")
-    if o.get("contact_phone"):
+    # מחיר וסיכום רק ללקוח מזדמן (כולל פרטי), או הזמנה ידנית בלי לקוח רשום
+    if o.get("contact_phone") and (not o.get("customer_id") or o.get("customer_type") == "חורף"):
         lines.append(f"\n💬 לשליחת מחיר וסיכום ללקוח השב: *מחיר {o['id']} <מחיר לליטר כולל מע״מ>*")
     return "\n".join(lines)
 
@@ -271,7 +272,7 @@ def _notify_admin_new_order(order_info: dict):
             settings = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM settings").fetchall()}
             # ההזמנה שנשמרה: לפי מספר, או האחרונה עם אותו לקוח וכתובת (נקרא מיד אחרי השמירה)
             select = """SELECT o.*, d.name AS driver_name, c.id_number, c.payment_method AS customer_payment,
-                               c.email AS customer_email, c.is_private
+                               c.email AS customer_email, c.is_private, c.customer_type
                         FROM orders o LEFT JOIN drivers d ON d.id=o.driver_id
                         LEFT JOIN customers c ON c.id=o.customer_id"""
             if order_info.get("order_id"):

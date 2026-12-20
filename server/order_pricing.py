@@ -74,6 +74,10 @@ def handle_price_command(message: str):
         if not row:
             return f"לא מצאתי הזמנה מספר {order_id}."
         o = dict(row)
+        if o.get("customer_id"):
+            c = conn.execute("SELECT customer_type FROM customers WHERE id=?", (o["customer_id"],)).fetchone()
+            if c and c["customer_type"] != "חורף":
+                return f"הזמנה #{order_id} שייכת ללקוח קבוע ({o['customer_name']}). מחיר וסיכום נשלחים רק ללקוחות מזדמנים."
         liters = _liters(o["quantity"])
         before_vat = round(price / (1 + VAT), 4)
         # בטבלת ההזמנות המחיר נשמר לפני מע"מ, כמו בפאנל התשלום
