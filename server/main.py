@@ -261,7 +261,8 @@ def _new_order_message(order: dict, source: str = "") -> str:
     lines.append(f"🚛 נהג: {o['driver_name']}" if o.get("driver_name") else "⚠️ לא שובץ נהג — יש לשבץ ידנית")
     # מחיר וסיכום רק ללקוח מזדמן (כולל פרטי), או הזמנה ידנית בלי לקוח רשום
     if o.get("contact_phone") and (not o.get("customer_id") or o.get("customer_type") == "חורף"):
-        lines.append(f"\n💬 לשליחת מחיר וסיכום ללקוח השב: *מחיר {o['id']} <מחיר לליטר כולל מע״מ>*")
+        lines.append(f"\n💬 למחיר וסיכום ללקוח: *השב* להודעה הזו עם המחיר לליטר כולל מע״מ (למשל 7.40),"
+                     f" או כתוב *מחיר {o['id']} 7.40*")
     return "\n".join(lines)
 
 
@@ -284,7 +285,13 @@ def _notify_admin_new_order(order_info: dict):
         if not admin_phone:
             return
         if row:
-            send_whatsapp_message(admin_phone, _new_order_message(dict(row), order_info.get("source", "")))
+            if send_whatsapp_message(admin_phone, _new_order_message(dict(row), order_info.get("source", ""))):
+                from whatsapp import last_message_id
+                if last_message_id():
+                    # כדי שתשובה ("השב") להתראה תדע לאיזו הזמנה היא שייכת
+                    with get_db() as conn:
+                        conn.execute("INSERT OR REPLACE INTO order_alert_messages (wamid, order_id) VALUES (?, ?)",
+                                     (last_message_id(), row["id"]))
             return
         customer = order_info.get("customer_name", "לא ידוע")
         address  = order_info.get("site_address", "")
@@ -395,6 +402,14 @@ async def receive_message(request: Request):
         # ── פקודות מנהל ──────────────────────────────────────────────────────
         if msg_type == "text":
             _raw_text = message["text"]["body"].strip()
+
+            # ── מחיר להזמנה: "מחיר 12 7.40", או תשובה להתראת הזמנה עם המחיר בלבד ──
+            if _normalize_phone(phone) == _get_admin_phone():
+                from order_pricing import handle_price_command
+                _price_reply = handle_price_command(_raw_text, (message.get("context") or {}).get("id", ""))
+                if _price_reply is not None:
+                    send_whatsapp_message(phone, _price_reply)
+                    return JSONResponse({"status": "ok"})
 
             # ── אישור שליחה לנהגים ("אשר") ──────────────────────────────────
             if _raw_text in ("אשר", "אשר שליחה", "שלח לנהגים"):

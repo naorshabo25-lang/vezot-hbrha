@@ -1,4 +1,5 @@
 import os
+import threading
 import requests
 from datetime import datetime, timezone, timedelta
 
@@ -16,7 +17,16 @@ def time_greeting() -> str:
     return "לילה טוב"
 
 
+_sent = threading.local()
+
+
+def last_message_id() -> str:
+    """מזהה ההודעה האחרונה ששלח ה-thread הנוכחי (לזיהוי תשובות עם "השב")."""
+    return getattr(_sent, "message_id", "")
+
+
 def _post(to_phone: str, payload: dict) -> bool:
+    _sent.message_id = ""
     access_token    = os.getenv("WHATSAPP_ACCESS_TOKEN", "")
     phone_number_id = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "")
     if not access_token or not phone_number_id:
@@ -36,6 +46,7 @@ def _post(to_phone: str, payload: dict) -> bool:
         try:
             data = resp.json()
             msg_ids = [m.get("id") for m in data.get("messages", [])]
+            _sent.message_id = msg_ids[0] if msg_ids else ""
             errors  = data.get("errors", [])
             print(f"[WhatsApp] נשלח ל-{to_phone} | message_ids={msg_ids} | errors={errors}")
         except Exception:

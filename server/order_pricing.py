@@ -9,7 +9,11 @@ from database import get_db
 VAT = 0.18
 SUMMARY_TEMPLATE = "order_summary"  # תבנית Utility בעברית עם 4 משתנים, ראה summary_params
 _DAYS = ("שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת", "ראשון")
-_COMMAND = re.compile(r"מחיר\s*(?:להזמנה\s*)?#?(\d+)\s+(\d+(?:[.,]\d+)?)\s*(?:₪|ש\"?ח)?")
+_NUM = r"₪?\s*(\d+(?:[.,]\d+)?)\s*(?:₪|ש[\"״]?ח)?"
+# "מחיר 12 7.40" / "מחיר: #12 - 7.40 ₪"
+_COMMAND = re.compile(r"מחיר\s*[:\-]?\s*(?:להזמנה\s*)?#?(\d+)\s*[-:]?\s+" + _NUM)
+# תשובה להתראה: "7.40" / "מחיר 7.40" / "₪7.4"
+_REPLY = re.compile(r"(?:מחיר\s*[:\-]?\s*)?" + _NUM)
 
 
 def _phone(p: str) -> str:
@@ -60,13 +64,30 @@ def summary_text(params: list) -> str:
             "לשאלות: 02-5094000")
 
 
-def handle_price_command(message: str):
-    """מחזיר תשובה למנהל, או None אם ההודעה אינה פקודת מחיר."""
-    from whatsapp import send_template_message, send_whatsapp_message
-    m = _COMMAND.fullmatch(message.strip())
-    if not m:
+def _order_for_reply(reply_to: str):
+    if not reply_to:
         return None
-    order_id, price = int(m.group(1)), float(m.group(2).replace(",", "."))
+    with get_db() as conn:
+        row = conn.execute("SELECT order_id FROM order_alert_messages WHERE wamid=?", (reply_to,)).fetchone()
+    return row["order_id"] if row else None
+
+
+def handle_price_command(message: str, reply_to: str = ""):
+    """מחזיר תשובה למנהל, או None אם ההודעה אינה פקודת מחיר.
+    reply_to: מזהה ההודעה שהמנהל השיב עליה (התראת הזמנה חדשה)."""
+    from whatsapp import send_template_message, send_whatsapp_message
+    message = message.strip()
+    m = _COMMAND.fullmatch(message)
+    replied = _order_for_reply(reply_to)
+    if m:
+        order_id, price = int(m.group(1)), float(m.group(2).replace(",", "."))
+    elif replied and (r := _REPLY.fullmatch(message)):
+        order_id, price = replied, float(r.group(1).replace(",", "."))
+    elif re.fullmatch(r"מחיר\s*[:\-]?\s*" + _NUM, message):
+        return ("לא ידעתי לאיזו הזמנה המחיר שייך. השב (לחיצה ארוכה ← השב) על התראת ההזמנה עם המחיר,"
+                " או כתוב *מחיר <מספר הזמנה> <מחיר>*, למשל *מחיר 12 7.40*")
+    else:
+        return None
     if price <= 0 or price > 100:
         return "⚠️ המחיר צריך להיות מחיר לליטר כולל מע״מ, למשל: *מחיר 12 7.40*"
     with get_db() as conn:
