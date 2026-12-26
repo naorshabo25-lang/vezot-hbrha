@@ -207,6 +207,10 @@ def verify_webhook(request: Request):
     raise HTTPException(status_code=403, detail="Forbidden")
 
 
+# וואטסאפ לא מבטיח שהודעות שנשלחות ברצף מהיר יוצגו בסדר; רווח קצר שומר על סדר הכרטיסים
+CARD_GAP_SECONDS = 1.0
+
+
 def _fmt_phone(p: str) -> str:
     """מספר בפורמט בינלאומי (972...), בלי קשר לאיך שנכתב: רווחים, מקפים, +972, 972-0..."""
     p = "".join(ch for ch in (p or "") if ch.isdigit())
@@ -437,45 +441,52 @@ async def receive_message(request: Request):
                     _by_d_a = {}
                     for _o_a in _ords_a:
                         _by_d_a.setdefault(_o_a["driver_name"] or "ללא נהג", []).append(_o_a)
-                    _sent_a = 0
-                    print(f"[אשר] שולח לנהגים: {list(_by_d_a.keys())}")
-                    for _dn_a, _dos_a in _by_d_a.items():
-                        _f_a   = _dos_a[0]
-                        _dp_a  = _fmt_phone(_f_a.get("driver_phone"))
-                        _pp_a  = _fmt_phone(_f_a.get("driver_personal_phone"))
-                        _tp_a  = _pp_a or _dp_a
-                        print(f"[אשר] נהג: {_dn_a} | טלפון: {_dp_a} | אישי: {_pp_a} | יעד: {_tp_a}")
-                        if not _tp_a:
-                            print(f"[אשר] *** נהג {_dn_a} — אין טלפון, מדלג ***")
-                            continue
-                        _hdr_a = f"📋 *סידור יומי — {_tgt_a}*\n{len(_dos_a)} הזמנות:\n"
-                        _ln_a  = []
-                        for _i_a, _oo_a in enumerate(_dos_a, 1):
-                            _ln_a.append(
-                                f"{_i_a}. *{_oo_a['customer_name']}*\n"
-                                f"   📍 {_oo_a['site_address']}\n"
-                                f"   ⛽ {_oo_a['quantity']} ליטר {order_product(_oo_a)}"
-                                + (f"  🕐 {_oo_a['delivery_time']}" if _oo_a.get('delivery_time') else "")
+                    import threading as _th_a, time as _time
+
+                    def _send_approved_schedule():
+                        _sent_a = 0
+                        print(f"[אשר] שולח לנהגים: {list(_by_d_a.keys())}")
+                        for _dn_a, _dos_a in _by_d_a.items():
+                            _f_a   = _dos_a[0]
+                            _dp_a  = _fmt_phone(_f_a.get("driver_phone"))
+                            _pp_a  = _fmt_phone(_f_a.get("driver_personal_phone"))
+                            _tp_a  = _pp_a or _dp_a
+                            print(f"[אשר] נהג: {_dn_a} | טלפון: {_dp_a} | אישי: {_pp_a} | יעד: {_tp_a}")
+                            if not _tp_a:
+                                print(f"[אשר] *** נהג {_dn_a} — אין טלפון, מדלג ***")
+                                continue
+                            _hdr_a = f"📋 *סידור יומי — {_tgt_a}*\n{len(_dos_a)} הזמנות:\n"
+                            _ln_a  = []
+                            for _i_a, _oo_a in enumerate(_dos_a, 1):
+                                _ln_a.append(
+                                    f"{_i_a}. *{_oo_a['customer_name']}*\n"
+                                    f"   📍 {_oo_a['site_address']}\n"
+                                    f"   ⛽ {_oo_a['quantity']} ליטר {order_product(_oo_a)}"
+                                    + (f"  🕐 {_oo_a['delivery_time']}" if _oo_a.get('delivery_time') else "")
+                                )
+                            send_whatsapp_message(_tp_a, _hdr_a + "\n".join(_ln_a))
+                            _cards_fail_a = []
+                            for _i_a, _oo_a in enumerate(_dos_a, 1):
+                                _time.sleep(CARD_GAP_SECONDS)
+                                if not _soc_a(_tp_a, _oo_a, _i_a, len(_dos_a)):
+                                    _cards_fail_a.append(_oo_a)
+                            if _cards_fail_a:
+                                send_whatsapp_message(_tp_a,
+                                    "⚠️ לא הצלחתי לשלוח כפתורי ביצוע.\n"
+                                    "שלח *סידור* לקבלת הכרטיסים מחדש 👇")
+                            _sent_a += 1
+                        # סמן שהסידור אושר לתאריך זה
+                        with get_db() as conn:
+                            conn.execute(
+                                "INSERT OR REPLACE INTO settings (key,value) VALUES ('schedule_approved_date',?)",
+                                (_tgt_a,)
                             )
-                        send_whatsapp_message(_tp_a, _hdr_a + "\n".join(_ln_a))
-                        _cards_fail_a = []
-                        for _i_a, _oo_a in enumerate(_dos_a, 1):
-                            if not _soc_a(_tp_a, _oo_a, _i_a, len(_dos_a)):
-                                _cards_fail_a.append(_oo_a)
-                        if _cards_fail_a:
-                            send_whatsapp_message(_tp_a,
-                                "⚠️ לא הצלחתי לשלוח כפתורי ביצוע.\n"
-                                "שלח *סידור* לקבלת הכרטיסים מחדש 👇")
-                        _sent_a += 1
-                    # סמן שהסידור אושר לתאריך זה
-                    with get_db() as conn:
-                        conn.execute(
-                            "INSERT OR REPLACE INTO settings (key,value) VALUES ('schedule_approved_date',?)",
-                            (_tgt_a,)
-                        )
-                    send_whatsapp_message(phone, f"✅ סידור נשלח ל-{_sent_a} נהגים ({_tgt_a})")
-                    if not send_schedule_copy(phone, _by_d_a, _tgt_a):
-                        send_whatsapp_message(phone, "⚠️ לא הצלחתי לשלוח לך חלק מהעתקי ההזמנות של הנהגים.")
+                        send_whatsapp_message(phone, f"✅ סידור נשלח ל-{_sent_a} נהגים ({_tgt_a})")
+                        if not send_schedule_copy(phone, _by_d_a, _tgt_a):
+                            send_whatsapp_message(phone, "⚠️ לא הצלחתי לשלוח לך חלק מהעתקי ההזמנות של הנהגים.")
+
+                    send_whatsapp_message(phone, f"⏳ שולח את הסידור ל-{len(_by_d_a)} נהגים ({_tgt_a})...")
+                    _th_a.Thread(target=_send_approved_schedule, daemon=True).start()
                     return JSONResponse({"status": "ok"})
 
             if _raw_text in ("סידור", "שלח סידור", "schedule"):
@@ -2011,6 +2022,7 @@ async def update_order_status(order_id: int, request: Request):
 async def update_order(order_id: int, request: Request):
     body = await request.json()
     with get_db() as conn:
+        before = conn.execute("SELECT driver_id, order_date FROM orders WHERE id=?", (order_id,)).fetchone()
         if "driver_id" in body:
             driver_id = body["driver_id"]  # ישירות מהטופס
         else:
@@ -2029,6 +2041,13 @@ async def update_order(order_id: int, request: Request):
              body.get("product", "סולר תחבורה"), body.get("delivery_time", ""),
              order_id),
         )
+        if before and (before["driver_id"] != driver_id or before["order_date"] != body.get("order_date")):
+            conn.execute(
+                """UPDATE orders SET sort_order = (
+                       SELECT COALESCE(MAX(sort_order), -1) + 1 FROM orders
+                       WHERE driver_id IS ? AND order_date = ? AND id <> ?)
+                   WHERE id = ?""",
+                (driver_id, body.get("order_date"), order_id, order_id))
     return {"ok": True}
 
 
@@ -3210,10 +3229,24 @@ async def send_daily_schedule(request: Request):
         return {"ok": False, "orders_sent": 0,
                 "error": f"וואטסאפ נכשל בשליחה למנהל ({admin_phone}) — בדוק WHATSAPP_ACCESS_TOKEN ומספר הטלפון בהגדרות"}
 
-    # שלח לכל נהג את ההזמנות שלו
-    driver_results = []
+    # הסדר שנשלח נשמר, כדי ש"סידור" של הנהג ו"אשר" בבוט יחזירו את אותו סדר
     with get_db() as conn:
-        drivers_map = {d["id"]: dict(d) for d in conn.execute("SELECT * FROM drivers").fetchall()}
+        for driver_orders in by_driver.values():
+            for i, o in enumerate(driver_orders):
+                conn.execute("UPDATE orders SET sort_order=? WHERE id=?", (i, o["id"]))
+
+    from fastapi.concurrency import run_in_threadpool
+    driver_results = await run_in_threadpool(_send_schedule_to_drivers, by_driver, target_date, admin_phone)
+    return {"ok": True, "orders_sent": len(orders), "drivers": driver_results}
+
+
+def _send_schedule_to_drivers(by_driver: dict, target_date: str, admin_phone: str) -> list:
+    """רשימת ההזמנות נשלחת לכל נהג מיד (התוצאה מוצגת במסך).
+    כרטיסי הביצוע נשלחים אחריה ברקע, אחד אחד עם רווח, כדי שיגיעו בסדר שנקבע."""
+    import threading as _threading_s
+    import time as _time
+    from whatsapp import send_order_card
+    driver_results, to_cards = [], []
 
     for driver_name, driver_orders in by_driver.items():
         first = driver_orders[0]
@@ -3239,46 +3272,39 @@ async def send_daily_schedule(request: Request):
             )
         full_text = header + "\n".join(lines)
 
-        # שלח טקסט רגיל לטלפון אישי (עדיף) או לטלפון הקבוצה
+        # טקסט לטלפון האישי (עדיף) או לטלפון הקבוצה
         target_phone = raw_personal or raw_phone
-        ok_text = send_whatsapp_message(target_phone, full_text)
-
-        # שלח כרטיסי ביצוע — אם נכשל, שלח fallback טקסט
-        card_phone = raw_personal or raw_phone
-        cards_failed = []
-        for i, o in enumerate(driver_orders, 1):
-            ok_card = send_order_card(card_phone, o, i, len(driver_orders))
-            if not ok_card:
-                cards_failed.append(o)
-                print(f"[Schedule] ⚠ כרטיס נכשל לנהג {driver_name} ({card_phone}) הזמנה #{o['id']}")
-
-        if cards_failed:
-            # Fallback — שלח טקסט עם הנחיה לנהג להפעיל את הבוט
-            fallback = (
-                "⚠️ לא הצלחתי לשלוח כפתורי ביצוע.\n"
-                "כדי לקבל את הכרטיסים — שלח *סידור* בהודעה ואני אשלח לך מחדש 👇"
-            )
-            send_whatsapp_message(card_phone, fallback)
-
+        ok = send_whatsapp_message(target_phone, full_text)
         if raw_personal and raw_phone and raw_phone != raw_personal:
             send_whatsapp_message(raw_phone, full_text)
-
-        ok = ok_text
-        phone_display = card_phone
+        to_cards.append((driver_name, target_phone, driver_orders))
         driver_results.append({
             "name": driver_name, "ok": ok, "orders": len(driver_orders),
-            "phone": phone_display, "cards_ok": len(cards_failed) == 0,
+            "phone": target_phone, "cards_ok": True,
             "reason": None if ok else "שגיאת וואטסאפ — בדוק מספר טלפון"
         })
-        print(f"[Schedule] {driver_name} ({phone_display}): {'✓' if ok else '✗'} | כרטיסים: {'✓' if not cards_failed else f'✗ {len(cards_failed)} נכשלו'}")
+        print(f"[Schedule] {driver_name} ({target_phone}): {'✓' if ok else '✗'}")
 
     with get_db() as conn:
         conn.execute("INSERT OR REPLACE INTO settings (key,value) VALUES ('schedule_approved_date',?)", (target_date,))
 
-    if not send_schedule_copy(admin_phone, by_driver, target_date):
-        send_whatsapp_message(admin_phone, "⚠️ לא הצלחתי לשלוח לך חלק מהעתקי ההזמנות של הנהגים.")
+    def send_cards():
+        for driver_name, card_phone, driver_orders in to_cards:
+            cards_failed = []
+            for i, o in enumerate(driver_orders, 1):
+                _time.sleep(CARD_GAP_SECONDS)
+                if not send_order_card(card_phone, o, i, len(driver_orders)):
+                    cards_failed.append(o)
+                    print(f"[Schedule] ⚠ כרטיס נכשל לנהג {driver_name} ({card_phone}) הזמנה #{o['id']}")
+            if cards_failed:
+                send_whatsapp_message(card_phone,
+                    "⚠️ לא הצלחתי לשלוח כפתורי ביצוע.\n"
+                    "כדי לקבל את הכרטיסים — שלח *סידור* בהודעה ואני אשלח לך מחדש 👇")
+        if not send_schedule_copy(admin_phone, by_driver, target_date):
+            send_whatsapp_message(admin_phone, "⚠️ לא הצלחתי לשלוח לך חלק מהעתקי ההזמנות של הנהגים.")
 
-    return {"ok": True, "orders_sent": len(orders), "drivers": driver_results}
+    _threading_s.Thread(target=send_cards, daemon=True).start()
+    return driver_results
 
 
 # ── Contact Suggestions ───────────────────────────────────────────────────────
