@@ -561,6 +561,8 @@
             </div>
             <input id="o-walkin-phone" placeholder="טלפון לקוח" style="flex:1" />
             <input id="o-walkin-site" placeholder="כתובת האתר" style="flex:2" />
+            <input id="o-walkin-price" type="number" step="0.01" min="0" inputmode="decimal"
+                   placeholder="מחיר לליטר כולל מע״מ (יוצג לנהג)" style="flex:1;min-width:190px" />
           </div>
           <div class="form-row">
             <input id="o-contact-name" placeholder="שם איש קשר" list="contact-suggestions-list" autocomplete="off" oninput="onContactNameInput(this.value)" onchange="onContactNameInput(this.value)" />
@@ -3831,6 +3833,7 @@ function pickWalkin(i) {
   document.getElementById('o-contact-name').value  = c.last_order_contact_name || c.order_contact_name || c.contact_name || '';
   document.getElementById('o-contact-phone').value = c.last_order_contact_phone || c.order_contact_phone || c.contact_phone || '';
   selectDriverForArea(c.area, c.site_address);
+  if (c.payment_method) document.getElementById('o-payment').value = c.payment_method;
   hideWalkinSuggest();
 }
 
@@ -3855,6 +3858,17 @@ function previewDriver() {
   preview.style.color = '#94a3b8';
 }
 
+// אפשרויות התשלום תלויות בסוג הלקוח: מזדמן משלם באחת מ-4 הדרכים, קבוע לפי חשבונית/שוטף
+const PAYMENT_OPTIONS = {
+  existing: [['', '— תשלום —'], ['תשלום במקום', '💵 במקום'], ['חשבונית', '🧾 חשבונית'], ['שוטף', '📅 שוטף+30']],
+  walkin:   [['', '— אמצעי תשלום —'], ['אשראי', '💳 אשראי'], ['מזומן', '💵 מזומן'], ['העברה', '🏦 העברה'], ["צ'ק", '🧾 צ\'ק']],
+};
+function setPaymentOptions(mode) {
+  const sel = document.getElementById('o-payment');
+  sel.replaceChildren(...PAYMENT_OPTIONS[mode].map(([v, t]) => new Option(t, v)));
+  sel.value = '';
+}
+
 let _orderMode = 'existing'; // 'existing' | 'walkin'
 
 function setOrderMode(mode) {
@@ -3868,13 +3882,13 @@ function setOrderMode(mode) {
     btnWk.style.background = '#f59e0b'; btnWk.style.color = 'white'; btnWk.style.borderColor = '#f59e0b';
     btnEx.style.background = 'white';   btnEx.style.color = '#6b7280'; btnEx.style.borderColor = '#e5e7eb';
     document.getElementById('o-product-type').value = 'נוזל גנרטורים וחימום';
-    document.getElementById('o-payment').value = 'תשלום במקום';
+    setPaymentOptions('walkin');
     document.getElementById('o-walkin-name').focus();
   } else {
     btnEx.style.background = '#2563eb'; btnEx.style.color = 'white'; btnEx.style.borderColor = '#2563eb';
     btnWk.style.background = 'white';   btnWk.style.color = '#6b7280'; btnWk.style.borderColor = '#e5e7eb';
     document.getElementById('o-product-type').value = 'סולר תחבורה';
-    document.getElementById('o-payment').value = '';
+    setPaymentOptions('existing');
   }
 }
 
@@ -3911,25 +3925,27 @@ async function addOrderManual(sendNow = false) {
   const payment      = document.getElementById('o-payment').value;
   const extraBase    = extrasSel === 'אוריאה' && ureaQty ? `אוריאה: ${ureaQty} י"ח` : extrasSel;
   const extraParts   = [
-    payment,
+    _orderMode === 'walkin' && payment ? `תשלום: ${payment}` : payment,
     extraBase,
   ].filter(Boolean);
   const extras = extraParts.join(' | ');
   if (!quantity) return alert('יש למלא כמות');
   const res = await fetch('/api/orders', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ customer_id, customer_name, site_address, contact_name, contact_phone, quantity, order_date, delivery_time, area, driver_id: driverId, extras, product: productType || 'סולר תחבורה', send_now: sendNow })
+    body: JSON.stringify({ customer_id, customer_name, site_address, contact_name, contact_phone, quantity, order_date, delivery_time, area, driver_id: driverId, extras, product: productType || 'סולר תחבורה',
+      price_incl_vat: _orderMode === 'walkin' ? document.getElementById('o-walkin-price').value.trim() : '',
+      payment_method: _orderMode === 'walkin' ? payment : '', send_now: sendNow })
   });
   const data = await res.json();
   ['o-name','o-site','o-contact-name','o-contact-phone','o-quantity','o-date',
-   'o-walkin-name','o-walkin-phone','o-walkin-site'].forEach(id => {
+   'o-walkin-name','o-walkin-phone','o-walkin-site','o-walkin-price'].forEach(id => {
     const el = document.getElementById(id); if (el) el.value = '';
   });
   document.getElementById('o-quantity-range').value = '';
   document.getElementById('o-quantity').style.display = 'none';
   document.getElementById('o-delivery-time').value = '';
   document.getElementById('o-product-type').value = _orderMode === 'walkin' ? 'נוזל גנרטורים וחימום' : 'סולר תחבורה';
-  document.getElementById('o-payment').value = _orderMode === 'walkin' ? 'תשלום במקום' : '';
+  setPaymentOptions(_orderMode);
   document.getElementById('o-customer').value = '';
   _walkinId = null;
   hideWalkinSuggest();

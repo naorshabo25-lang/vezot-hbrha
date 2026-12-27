@@ -273,6 +273,12 @@ def order_product(order: dict) -> str:
     return order.get("product") or "סולר תחבורה"
 
 
+def order_price_tag(order: dict) -> str:
+    """מחיר ללקוח מזדמן, כפי שהנהג רואה אותו (ריק אם לא נקבע)."""
+    p = order.get("driver_price")
+    return f"{p} ₪ לליטר כולל מע״מ" if p else ""
+
+
 def order_details(order: dict, idx: int = None, total: int = None) -> str:
     """פרטי ההזמנה כפי שהנהג מקבל אותם."""
     o = order
@@ -291,7 +297,8 @@ def order_details(order: dict, idx: int = None, total: int = None) -> str:
         f"{contact_str}\n"
         f"🛢️ מוצר: {order_product(o)}\n"
         f"⛽ כמות: {o['quantity']} ליטר"
-        f"{extras_str}\n"
+        + (f"\n💰 מחיר: {order_price_tag(o)}" if order_price_tag(o) else "")
+        + f"{extras_str}\n"
         f"🕐 שעה: {o.get('delivery_time') or '—'}"
     )
 

@@ -511,6 +511,7 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
       order_date: todayISO(),
       area: selectedCustomer.area || '',
       driver_id: '',
+      payment_method: selectedCustomer.payment_method || '',
     });
     suggestDriver(selectedCustomer.area, selectedCustomer.site_address, setOrderForm);
     setOrderError('');
@@ -538,12 +539,15 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
           driver_id:     quickOrderForm.driver_id ? +quickOrderForm.driver_id : null,
           product:       quickOrderForm.product || 'סולר תחבורה',
           delivery_time: quickOrderForm.delivery_time || '',
+          price_incl_vat: quickOrderForm.price_incl_vat || '',
+          payment_method: quickOrderForm.payment_method || '',
+          extras:         quickOrderForm.payment_method ? `תשלום: ${quickOrderForm.payment_method}` : '',
         }),
       });
       if (!res.ok) throw new Error();
       await load();
       setQuickOrderSuccess(`✓ הזמנה נוצרה ללקוח ${cust.name}`);
-      setQuickOrderForm({ site_address: '', contact_name: '', contact_phone: '', quantity: '', order_date: todayISO(), area: '', product: 'סולר תחבורה', delivery_time: '' });
+      setQuickOrderForm({ site_address: '', contact_name: '', contact_phone: '', quantity: '', order_date: todayISO(), area: '', product: 'סולר תחבורה', delivery_time: '', price_incl_vat: '', payment_method: '' });
       setQuickOrderCustId('');
       setTimeout(() => { setQuickOrderSuccess(''); setShowQuickOrder(false); }, 3000);
     } catch { setQuickOrderError('שגיאה ביצירת ההזמנה'); }
@@ -569,6 +573,9 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
           driver_id: orderForm.driver_id ? +orderForm.driver_id : null,
           product: orderForm.product || 'סולר תחבורה',
           delivery_time: orderForm.delivery_time || '',
+          price_incl_vat: selectedCustomer.customer_type === 'חורף' ? (orderForm.price_incl_vat || '') : '',
+          payment_method: selectedCustomer.customer_type === 'חורף' ? (orderForm.payment_method || '') : '',
+          extras: selectedCustomer.customer_type === 'חורף' && orderForm.payment_method ? `תשלום: ${orderForm.payment_method}` : '',
         }),
       });
       if (!res.ok) throw new Error();
@@ -741,6 +748,7 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
                     contact_phone: cust.order_contact_phone || cust.contact_phone || '',
                     area:          cust.area || '',
                     driver_id:     '',
+                    payment_method: cust.payment_method || '',
                   }));
                   if (cust) suggestDriver(cust.area, cust.site_address, setQuickOrderForm);
                 }}>
@@ -810,7 +818,14 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
                 {DELIVERY_TIMES.map(t => <option key={t} value={t}>{t}</option>)}
               </select>
             </div>
+            <div>
+              <label style={{ fontSize: 11, fontWeight: 700, color: '#9ca3af', letterSpacing: 0.5, display: 'block', marginBottom: 6 }}>מחיר לליטר כולל מע״מ (יוצג לנהג)</label>
+              <input type="number" step="0.01" min="0" inputMode="decimal" style={inputStyle} placeholder="למשל 7.40" value={quickOrderForm.price_incl_vat || ''}
+                onChange={e => setQuickOrderForm(f => ({ ...f, price_incl_vat: e.target.value }))} />
+            </div>
           </div>
+          <PaymentMethodPicker style={{ marginTop: 14 }} value={quickOrderForm.payment_method || ''}
+            onChange={v => setQuickOrderForm(f => ({ ...f, payment_method: v }))} />
           {quickOrderError && <p style={{ color: '#dc2626', fontSize: 13, fontWeight: 600, margin: '12px 0 0' }}>{quickOrderError}</p>}
           <div style={{ marginTop: 16 }}>
             <button onClick={handleQuickAddOrder}
@@ -1500,8 +1515,19 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
                           {DELIVERY_TIMES.map(t => <option key={t} value={t}>{t}</option>)}
                         </select>
                       </div>
+                      {selectedCustomer.customer_type === 'חורף' && (
+                      <div>
+                        <label style={{ fontSize: 11, fontWeight: 700, color: '#9ca3af', letterSpacing: 0.5, display: 'block', marginBottom: 6 }}>מחיר לליטר כולל מע״מ (יוצג לנהג)</label>
+                        <input type="number" step="0.01" min="0" inputMode="decimal" style={inputStyle} placeholder="למשל 7.40" value={orderForm.price_incl_vat || ''}
+                          onChange={e => setOrderForm(f => ({ ...f, price_incl_vat: e.target.value }))} />
+                      </div>
+                      )}
                     </div>
 
+                    {selectedCustomer.customer_type === 'חורף' && (
+                      <PaymentMethodPicker style={{ marginBottom: 14 }} value={orderForm.payment_method || ''}
+                        onChange={v => setOrderForm(f => ({ ...f, payment_method: v }))} />
+                    )}
                     <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 14, color: matchedDriver ? '#16a34a' : '#dc2626' }}>
                       {matchedDriver
                         ? `נהג משויך: ${matchedDriver.name}${matchedDriver.phone ? ` (${matchedDriver.phone})` : ''}`

@@ -102,8 +102,8 @@ def handle_price_command(message: str, reply_to: str = ""):
         liters = _liters(o["quantity"])
         before_vat = round(price / (1 + VAT), 4)
         # בטבלת ההזמנות המחיר נשמר לפני מע"מ, כמו בפאנל התשלום
-        conn.execute("UPDATE orders SET price_per_liter=?, price_before_vat=? WHERE id=?",
-                     (before_vat, round(before_vat * liters, 2) if liters else 0, order_id))
+        conn.execute("UPDATE orders SET price_per_liter=?, price_before_vat=?, driver_price=? WHERE id=?",
+                     (before_vat, round(before_vat * liters, 2) if liters else 0, f"{price:.2f}", order_id))
     to = _phone(o.get("contact_phone"))
     if not to:
         return f"✅ המחיר נשמר להזמנה #{order_id}, אבל אין טלפון ללקוח — הסיכום לא נשלח."

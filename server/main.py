@@ -12,7 +12,8 @@ from whatsapp import (send_whatsapp_message, send_quantity_list, send_area_list,
                       send_time_list, send_date_list, send_site_list,
                       download_whatsapp_media, send_order_confirmation_card,
                       send_contact_buttons, time_greeting,
-                      send_whatsapp_document, send_schedule_copy, order_product)
+                      send_whatsapp_document, send_schedule_copy, order_product,
+                      order_price_tag)
 from scheduler import start_scheduler, reschedule, reschedule_admin
 from personal_assistant import handle_personal_assistant_message
 import order_links
@@ -256,8 +257,10 @@ def _new_order_message(order: dict, source: str = "") -> str:
         lines.append(f"🕐 {o['delivery_time']}")
     if o.get("extras"):
         lines.append(f"➕ {o['extras']}")
+    if o.get("driver_price"):
+        lines.append(f"💰 מחיר: {order_price_tag(o)}")
     payment = o.get("payment_method") or o.get("customer_payment")
-    if payment:
+    if payment and f"תשלום: {payment}" not in (o.get("extras") or ""):
         lines.append(f"💳 תשלום: {payment}")
     if o.get("is_private"):
         lines.append(f"🧾 חשבונית למייל: {o['customer_email']}" if o.get("customer_email")
@@ -268,6 +271,20 @@ def _new_order_message(order: dict, source: str = "") -> str:
         lines.append(f"\n💬 למחיר וסיכום ללקוח: *השב* להודעה הזו עם המחיר לליטר כולל מע״מ (למשל 7.40),"
                      f" או כתוב *מחיר {o['id']} 7.40*")
     return "\n".join(lines)
+
+
+def _set_order_price(conn, order_id: int, price_incl_vat, quantity) -> None:
+    """מחיר לליטר כולל מע"מ ללקוח מזדמן: מוצג לנהג, ונשמר גם לפני מע"מ לפאנל התשלום."""
+    try:
+        price = float(str(price_incl_vat or "").replace(",", ".").replace("₪", "").strip())
+    except ValueError:
+        return
+    if not 0 < price < 100:
+        return
+    before_vat = round(price / 1.18, 4)
+    q = str(quantity or "").replace(",", "").strip()
+    conn.execute("UPDATE orders SET driver_price=?, price_per_liter=?, price_before_vat=? WHERE id=?",
+                 (f"{price:.2f}", before_vat, round(before_vat * int(q), 2) if q.isdigit() else 0, order_id))
 
 
 def _notify_admin_new_order(order_info: dict):
@@ -462,6 +479,7 @@ async def receive_message(request: Request):
                                     f"{_i_a}. *{_oo_a['customer_name']}*\n"
                                     f"   📍 {_oo_a['site_address']}\n"
                                     f"   ⛽ {_oo_a['quantity']} ליטר {order_product(_oo_a)}"
+                                    + (f"  💰 {order_price_tag(_oo_a)}" if order_price_tag(_oo_a) else "")
                                     + (f"  🕐 {_oo_a['delivery_time']}" if _oo_a.get('delivery_time') else "")
                                 )
                             send_whatsapp_message(_tp_a, _hdr_a + "\n".join(_ln_a))
@@ -561,6 +579,7 @@ async def receive_message(request: Request):
                                     f"{_i2}. *{_o2['customer_name']}*\n"
                                     f"   📍 {_o2['site_address']}\n"
                                     f"   ⛽ {_o2['quantity']} ליטר {order_product(_o2)}"
+                                    + (f"  💰 {order_price_tag(_o2)}" if order_price_tag(_o2) else "")
                                     + (f"  🕐 {_o2['delivery_time']}" if _o2.get('delivery_time') else "")
                                 )
                             send_whatsapp_message(phone, _hdr + "\n".join(_ln2))
@@ -1843,13 +1862,16 @@ async def add_order_manual(request: Request):
             (driver_id, order_date)
         ).fetchone()[0]
         new_sort = max_sort + 1
-        conn.execute(
+        new_id = conn.execute(
             """INSERT INTO orders
                (customer_id, customer_name, site_address, contact_name, contact_phone, quantity, driver_id, order_date, extras, sort_order, product, delivery_time)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (customer_id, body["customer_name"], body["site_address"],
              body["contact_name"], body["contact_phone"], body["quantity"], driver_id, order_date, extras, new_sort, product, delivery_time),
-        )
+        ).lastrowid
+        _set_order_price(conn, new_id, body.get("price_incl_vat"), body["quantity"])
+        if body.get("payment_method") in LINK_PAYMENT_METHODS:
+            conn.execute("UPDATE orders SET payment_method=? WHERE id=?", (body["payment_method"], new_id))
     _notify_admin_new_order({
         "customer_name": body["customer_name"], "site_address": body["site_address"],
         "quantity": body["quantity"], "order_date": order_date,
@@ -3267,6 +3289,7 @@ def _send_schedule_to_drivers(by_driver: dict, target_date: str, admin_phone: st
                 f"{i}. *{o['customer_name']}*\n"
                 f"   📍 {o['site_address']}\n"
                 f"   ⛽ {o['quantity']} ליטר {order_product(o)}"
+                + (f"  💰 {order_price_tag(o)}" if order_price_tag(o) else "")
                 + (f"  🕐 {o['delivery_time']}" if o.get('delivery_time') else "")
                 + (f"\n   👤 {o['contact_name']}" + (f" · {o['contact_phone']}" if o.get('contact_phone') else "") if o.get('contact_name') else "")
             )

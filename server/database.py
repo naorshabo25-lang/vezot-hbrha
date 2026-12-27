@@ -197,6 +197,7 @@ def init_db():
             pass
         for col in [
             'price_before_vat REAL DEFAULT 0',
+            'driver_price TEXT DEFAULT ""',
             'price_per_liter REAL DEFAULT 0',
             'payment_status TEXT DEFAULT "לא שולם"',
             'payment_method TEXT DEFAULT ""',
