@@ -21,6 +21,7 @@ from database import get_db
 PUBLIC_URL = "https://vezot-fuel.com"
 PRODUCTS = ("סולר תחבורה", "נפט", "נוזל גנרטורים וחימום")
 MAX_QTY = 60000
+BACK_DAYS = 7  # כמה ימים אחורה הנהג יכול לדווח (ולמחוק דיווח שלו)
 # סוגי מקום בתנועה: truck=משאית של נהג, tank=מיכל מגרש, ובלי מזהה: terminal=מסוף, supplier=ספק,
 # count=תיקון ספירה, customers=אספקות שהועברו לארכיון כשההזמנות נמחקו בניקוי
 PLACES_WITH_ID = ("truck", "tank")
@@ -41,6 +42,19 @@ def _now() -> str:
 
 def _today() -> str:
     return _tz_now().date().isoformat()
+
+
+def _since() -> str:
+    from datetime import timedelta
+    return (_tz_now().date() - timedelta(days=BACK_DAYS)).isoformat()
+
+
+def _driver_moved_at(value) -> str:
+    """תאריך הדיווח של הנהג: היום (עם השעה הנוכחית) או עד BACK_DAYS ימים אחורה."""
+    day = str(value or "").strip() or _today()
+    if not re.fullmatch(r"\d{4}-\d\d-\d\d", day) or not (_since() <= day <= _today()):
+        raise HTTPException(status_code=400, detail=f"אפשר לדווח רק עד {BACK_DAYS} ימים אחורה")
+    return _now() if day == _today() else f"{day} 12:00:00"
 
 
 def init_tables(conn):
@@ -406,11 +420,11 @@ def driver_load_info(token: str):
         all_trucks = _trucks(conn)
         mine = next(t for t in all_trucks if t["id"] == tid)
         others = [{"id": t["id"], "name": truck_label(t)} for t in all_trucks if t["id"] != tid]
-        today = _today()
+        today, since = _today(), _since()
         rows = conn.execute(
             "SELECT * FROM fuel_movements WHERE moved_at>=? AND "
             "((src_type='truck' AND src_id=?) OR (dst_type='truck' AND dst_id=?)) ORDER BY moved_at DESC, id DESC",
-            (today, tid, tid)).fetchall()
+            (since, tid, tid)).fetchall()
         delivered = _deliveries(conn, today, today).get(d["id"], _empty())
     moves = []
     for r in rows:
@@ -418,7 +432,8 @@ def driver_load_info(token: str):
         m["can_delete"] = r["reported_by"] == "נהג" and r["driver_id"] == d["id"]
         moves.append(m)
     return {"status": "ok", "name": d["name"], "truck": mine["name"], "truck_id": tid, "products": PRODUCTS,
-            "stock": stock, "tanks": tanks, "trucks": others, "today": moves, "delivered_today": delivered}
+            "stock": stock, "tanks": tanks, "trucks": others, "today": moves, "delivered_today": delivered,
+            "date_today": today, "min_date": since, "back_days": BACK_DAYS}
 
 
 @router.post("/order-form/load/{token}")
@@ -447,22 +462,22 @@ def driver_load_submit(token: str, body: dict = Body(...)):
         product = _product(conn, body.get("product"), src, dst)
         qty = _qty(body.get("quantity"))
         mid = add_movement(conn, src, dst, product, qty, str(body.get("note") or "").strip(),
-                           reported_by="נהג", driver_id=d["id"])
+                           reported_by="נהג", driver_id=d["id"], moved_at=_driver_moved_at(body.get("date")))
         stock = truck_stock(conn, tid)
     return {"ok": True, "id": mid, "product": product, "quantity": qty, "stock": stock}
 
 
 @router.delete("/order-form/load/{token}/{movement_id}")
 def driver_load_delete(token: str, movement_id: int):
-    """הנהג יכול למחוק רק דיווח שלו מהיום (טעות הקלדה)."""
+    """הנהג יכול למחוק רק דיווח שלו מהימים האחרונים (טעות הקלדה)."""
     with get_db() as conn:
         d = _driver_by_token(conn, token)
         if not d:
             raise HTTPException(status_code=404, detail="הקישור אינו תקף")
         n = conn.execute("DELETE FROM fuel_movements WHERE id=? AND reported_by='נהג' AND driver_id=? AND moved_at>=?",
-                         (movement_id, d["id"], _today())).rowcount
+                         (movement_id, d["id"], _since())).rowcount
     if not n:
-        raise HTTPException(status_code=400, detail="אפשר למחוק רק דיווח שלך מהיום")
+        raise HTTPException(status_code=400, detail="אפשר למחוק רק דיווח שלך מהימים האחרונים")
     return {"ok": True}
 
 

@@ -101,6 +101,10 @@
           <div class="chips" id="products"></div>
         </div>
         <div class="field">
+          <label>תאריך</label>
+          <div class="chips" id="dates"></div>
+        </div>
+        <div class="field">
           <label for="quantity">כמות (ליטר)</label>
           <input id="quantity" inputmode="numeric" maxlength="7" placeholder="למשל 5000">
         </div>
@@ -113,7 +117,7 @@
         <div class="error" id="error" role="alert"></div>
       </form>
 
-      <p class="section">הדיווחים שלך היום</p>
+      <p class="section" id="moves-title">הדיווחים שלך בימים האחרונים</p>
       <div class="moves" id="moves"></div>
       <div class="day" id="day"></div>
     </div>
@@ -124,7 +128,15 @@
   const base = location.pathname.replace(/\/$/, '');
   const $ = id => document.getElementById(id);
   const num = n => Math.round(n).toLocaleString('he-IL');
-  const pick = { action: 'load', place: '', product: '' };
+  const pick = { action: 'load', place: '', product: '', date: '' };
+  const DAY_NAMES = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+  const isoAdd = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+  function dayLabel(iso) {
+    if (iso === info.date_today) return 'היום';
+    if (iso === isoAdd(info.date_today, -1)) return 'אתמול';
+    const d = new Date(iso + 'T12:00:00');
+    return `${DAY_NAMES[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1}`;
+  }
   let info = null;
 
   function showMessage(icon, title, text) {
@@ -176,6 +188,10 @@
     if (tank) pick.product = tank.product;
     $('product-field').style.display = tank ? 'none' : '';
     chipRow($('products'), info.products.map(p => [p, p]), pick.product, v => { pick.product = v; render(); });
+    if (!pick.date) pick.date = info.date_today;
+    const days = [];
+    for (let i = 0; i <= info.back_days; i++) days.push(isoAdd(info.date_today, -i));
+    chipRow($('dates'), days.map(d => [d, dayLabel(d)]), pick.date, v => { pick.date = v; render(); });
   }
 
   function renderStatus() {
@@ -192,7 +208,7 @@
     });
     const moves = $('moves');
     moves.replaceChildren();
-    if (!info.today.length) moves.innerHTML = '<span class="hint">עוד אין דיווחים היום</span>';
+    if (!info.today.length) moves.innerHTML = '<span class="hint">אין דיווחים בימים האחרונים</span>';
     info.today.forEach(m => {
       const row = document.createElement('div');
       row.className = 'move';
@@ -202,7 +218,8 @@
       title.textContent = m.kind === 'ספירה' ? 'תיקון לפי ספירה במשרד'
         : loadedHere ? `העמסה מ${m.src_label}` : `${m.kind === 'העמסה' ? 'העברה' : m.kind} ל${m.dst_label}`;
       const small = document.createElement('small');
-      small.textContent = `${m.moved_at.slice(11, 16)} · ${m.product}${m.note ? ' · ' + m.note : ''}`;
+      const day = m.moved_at.slice(0, 10);
+      small.textContent = `${dayLabel(day)}${day === info.date_today ? ' ' + m.moved_at.slice(11, 16) : ''} · ${m.product}${m.note ? ' · ' + m.note : ''}`;
       left.append(title, small);
       const qty = document.createElement('b');
       qty.textContent = `${loadedHere ? '+' : '−'}${num(m.quantity)}`;
@@ -246,17 +263,17 @@
     if (!pick.place) return fail(pick.action === 'load' ? 'נא לבחור מאיפה העמסת' : 'נא לבחור מיכל');
     if (!pick.product) return fail('נא לבחור מוצר');
     if (!(Number(quantity) > 0)) return fail('נא להזין כמות בליטרים');
-    const body = { action: pick.action, product: pick.product, quantity, note: $('note').value.trim() };
+    const body = { action: pick.action, product: pick.product, quantity, note: $('note').value.trim(), date: pick.date };
     body[pick.action === 'load' ? 'source' : 'target'] = pick.place;
     $('submit').disabled = true;
     try {
       const r = await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const res = await r.json().catch(() => ({}));
       if (!r.ok) return fail(typeof res.detail === 'string' ? res.detail : 'שגיאה בשמירה, נסה שוב');
-      ok.textContent = `✅ נשמר: ${pick.action === 'load' ? 'העמסה' : 'פריקה'} ${num(res.quantity)} ל' ${res.product}. אפשר לדווח העמסה נוספת.`;
+      ok.textContent = `✅ נשמר (${dayLabel(pick.date)}): ${pick.action === 'load' ? 'העמסה' : 'פריקה'} ${num(res.quantity)} ל' ${res.product}. אפשר לדווח העמסה נוספת.`;
       ok.style.display = 'block';
       $('quantity').value = ''; $('note').value = '';
-      pick.place = '';
+      pick.place = ''; pick.date = '';
       await load();
     } catch {
       fail('שגיאת תקשורת, נסה שוב');
