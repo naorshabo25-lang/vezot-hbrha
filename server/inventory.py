@@ -88,6 +88,10 @@ def init_tables(conn):
         conn.execute("ALTER TABLE drivers ADD COLUMN load_token TEXT DEFAULT ''")
     except Exception:
         pass
+    try:
+        conn.execute("ALTER TABLE fuel_movements ADD COLUMN cert_number TEXT DEFAULT ''")
+    except Exception:
+        pass
     # הזמנות מלפני הפעלת המלאי לא נספרות — הספירה הראשונה קובעת את נקודת ההתחלה
     conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('inventory_start', ?)", (_today(),))
     # בגרסה הראשונה "truck" היה מזהה נהג — עוברים למזהה משאית לפי הנהג הקבוע שלה
@@ -288,16 +292,17 @@ def _product(conn, value, *places) -> str:
     return value
 
 
-def add_movement(conn, src, dst, product, quantity, note="", reported_by="משרד", driver_id=None, moved_at=None) -> int:
+def add_movement(conn, src, dst, product, quantity, note="", reported_by="משרד", driver_id=None, moved_at=None,
+                 cert_number="") -> int:
     if src == dst:
         raise HTTPException(status_code=400, detail="המקור והיעד זהים")
     for kind, pid in (src, dst):
         _check_place(conn, kind, pid)
     return conn.execute(
-        "INSERT INTO fuel_movements (moved_at, product, quantity, src_type, src_id, dst_type, dst_id, note, reported_by, driver_id) "
-        "VALUES (?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO fuel_movements (moved_at, product, quantity, src_type, src_id, dst_type, dst_id, note, reported_by, "
+        "driver_id, cert_number) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         (moved_at or _now(), product, quantity, src[0], src[1], dst[0], dst[1], (note or "")[:200],
-         reported_by, driver_id)).lastrowid
+         reported_by, driver_id, (cert_number or "").strip()[:40])).lastrowid
 
 
 def _movement_dict(r, names) -> dict:
@@ -461,8 +466,12 @@ def driver_load_submit(token: str, body: dict = Body(...)):
             raise HTTPException(status_code=400, detail="נא לבחור העמסה או פריקה")
         product = _product(conn, body.get("product"), src, dst)
         qty = _qty(body.get("quantity"))
+        cert = str(body.get("cert_number") or "").strip()
+        if not cert:
+            raise HTTPException(status_code=400, detail="נא להזין מספר תעודה")
         mid = add_movement(conn, src, dst, product, qty, str(body.get("note") or "").strip(),
-                           reported_by="נהג", driver_id=d["id"], moved_at=_driver_moved_at(body.get("date")))
+                           reported_by="נהג", driver_id=d["id"], moved_at=_driver_moved_at(body.get("date")),
+                           cert_number=cert)
         stock = truck_stock(conn, tid)
     return {"ok": True, "id": mid, "product": product, "quantity": qty, "stock": stock}
 
@@ -639,7 +648,8 @@ def create_movement(body: dict = Body(...)):
         if len(moved_at) == 10:
             moved_at += " 12:00"
         mid = add_movement(conn, src, dst, product, _qty(body.get("quantity")), str(body.get("note") or "").strip(),
-                           moved_at=(moved_at + ":00") if moved_at else None)
+                           moved_at=(moved_at + ":00") if moved_at else None,
+                           cert_number=str(body.get("cert_number") or ""))
     return {"ok": True, "id": mid}
 
 

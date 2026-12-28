@@ -109,7 +109,11 @@
           <input id="quantity" inputmode="numeric" maxlength="7" placeholder="למשל 5000">
         </div>
         <div class="field">
-          <label for="note">הערה / מס׳ תעודה (לא חובה)</label>
+          <label for="cert">מס׳ תעודה <span style="color:var(--red)">*</span></label>
+          <input id="cert" maxlength="40" inputmode="numeric" placeholder="המספר שעל תעודת המשלוח">
+        </div>
+        <div class="field">
+          <label for="note">הערה (לא חובה)</label>
           <input id="note" maxlength="150" style="font-size:1rem">
         </div>
         <button class="btn" id="submit" type="submit">שמור</button>
@@ -219,7 +223,7 @@
         : loadedHere ? `העמסה מ${m.src_label}` : `${m.kind === 'העמסה' ? 'העברה' : m.kind} ל${m.dst_label}`;
       const small = document.createElement('small');
       const day = m.moved_at.slice(0, 10);
-      small.textContent = `${dayLabel(day)}${day === info.date_today ? ' ' + m.moved_at.slice(11, 16) : ''} · ${m.product}${m.note ? ' · ' + m.note : ''}`;
+      small.textContent = `${dayLabel(day)}${day === info.date_today ? ' ' + m.moved_at.slice(11, 16) : ''} · ${m.product}${m.cert_number ? ' · תעודה ' + m.cert_number : ''}${m.note ? ' · ' + m.note : ''}`;
       left.append(title, small);
       const qty = document.createElement('b');
       qty.textContent = `${loadedHere ? '+' : '−'}${num(m.quantity)}`;
@@ -263,7 +267,8 @@
     if (!pick.place) return fail(pick.action === 'load' ? 'נא לבחור מאיפה העמסת' : 'נא לבחור מיכל');
     if (!pick.product) return fail('נא לבחור מוצר');
     if (!(Number(quantity) > 0)) return fail('נא להזין כמות בליטרים');
-    const body = { action: pick.action, product: pick.product, quantity, note: $('note').value.trim(), date: pick.date };
+    if (!$('cert').value.trim()) return fail('נא להזין מספר תעודה');
+    const body = { action: pick.action, product: pick.product, quantity, note: $('note').value.trim(), cert_number: $('cert').value.trim(), date: pick.date };
     body[pick.action === 'load' ? 'source' : 'target'] = pick.place;
     $('submit').disabled = true;
     try {
@@ -272,7 +277,7 @@
       if (!r.ok) return fail(typeof res.detail === 'string' ? res.detail : 'שגיאה בשמירה, נסה שוב');
       ok.textContent = `✅ נשמר (${dayLabel(pick.date)}): ${pick.action === 'load' ? 'העמסה' : 'פריקה'} ${num(res.quantity)} ל' ${res.product}. אפשר לדווח העמסה נוספת.`;
       ok.style.display = 'block';
-      $('quantity').value = ''; $('note').value = '';
+      $('quantity').value = ''; $('note').value = ''; $('cert').value = '';
       pick.place = ''; pick.date = '';
       await load();
     } catch {

@@ -1490,11 +1490,12 @@ async function loadMovements() {
   const list = await r.json();
   const color = { 'העמסה': '#1d4ed8', 'פריקה למיכל': '#7c3aed', 'קליטה למיכל': '#0f766e', 'ספירה': '#b45309', 'אספקות': '#64748b', 'העברה': '#475569' };
   document.getElementById('inv-movements').innerHTML = list.length ? `<table>
-    <thead><tr><th>מתי</th><th>סוג</th><th>מוצר</th><th>כמות</th><th>מ ← אל</th><th>דווח ע״י</th><th>הערה</th><th></th></tr></thead><tbody>
+    <thead><tr><th>מתי</th><th>סוג</th><th>מוצר</th><th>כמות</th><th>מ ← אל</th><th>תעודה</th><th>דווח ע״י</th><th>הערה</th><th></th></tr></thead><tbody>
     ${list.map(m => `<tr><td style="white-space:nowrap">${invDate(m.moved_at)}</td>
       <td><b style="color:${color[m.kind] || '#334155'}">${invEsc(m.kind)}</b></td><td>${invEsc(m.product)}</td>
       <td style="font-variant-numeric:tabular-nums;font-weight:700">${invNum(m.quantity)}</td>
       <td style="font-size:0.88em">${invEsc(m.src_label)} ← ${invEsc(m.dst_label)}</td>
+      <td style="font-weight:700;font-variant-numeric:tabular-nums">${invEsc(m.cert_number) || '<span style="color:#cbd5e1">—</span>'}</td>
       <td style="font-size:0.85em">${invEsc(m.reported_by)}</td><td style="font-size:0.82em;color:#64748b">${invEsc(m.note)}</td>
       <td><button class="btn-danger" onclick="invDeleteMovement(${m.id})">✕</button></td></tr>`).join('')}
     </tbody></table>` : '<div style="color:#94a3b8;font-size:0.85em">אין תנועות ב-30 הימים האחרונים</div>';
@@ -1549,11 +1550,12 @@ function invOpenMovement(mode, target = '') {
     invField('מוצר <span style="font-weight:400">(במיכל — לפי המיכל)</span>', invProductSelect().replace('<select', `<select style="${invInputStyle}"`)) +
     invField('כמות (ליטר)', `<input id="inv-f-qty" inputmode="numeric" style="${invInputStyle}">`) +
     invField('מתי', `<input id="inv-f-at" type="datetime-local" value="${now.toISOString().slice(0, 16)}" style="${invInputStyle}">`) +
-    invField('הערה / מס׳ תעודה', `<input id="inv-f-note" style="${invInputStyle}">`);
+    invField('מס׳ תעודה', `<input id="inv-f-cert" style="${invInputStyle}">`) +
+    invField('הערה', `<input id="inv-f-note" style="${invInputStyle}">`);
   invOpenModal(receipt ? '📥 קליטה מספק למיכל מגרש' : '＋ תנועה ידנית', body, async () => {
     const v = id => document.getElementById(id).value;
     const r = await invPost('/api/inventory/movements', { source: v('inv-f-src'), target: v('inv-f-dst'), product: v('inv-f-product'),
-      quantity: v('inv-f-qty'), moved_at: v('inv-f-at'), note: v('inv-f-note') });
+      quantity: v('inv-f-qty'), moved_at: v('inv-f-at'), note: v('inv-f-note'), cert_number: v('inv-f-cert') });
     return r.ok ? '' : r.msg;
   });
 }
