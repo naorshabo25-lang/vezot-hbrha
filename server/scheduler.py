@@ -265,7 +265,9 @@ def start_scheduler(hour: int = 14, minute: int = 0,
     # תזכורת רק בסוף יום — רק הזמנות ללא ביצוע/ביטול
     scheduler.add_job(
         send_end_of_day,
-        CronTrigger(hour=end_of_day_hour, minute=end_of_day_minute, timezone="Asia/Jerusalem"),
+        # לא בשישי: שם יש תזכורת אחת ב-12:30 (driver_nag_friday)
+        CronTrigger(day_of_week="sat,sun,mon,tue,wed,thu", hour=end_of_day_hour, minute=end_of_day_minute,
+                    timezone="Asia/Jerusalem"),
         id="end_of_day", replace_existing=True,
     )
     # נדנוד לנהגים על הזמנות היום שלא נסגרו או בלי כמות. נשלח רק לנהג שיש לו הזמנות באותו יום.
