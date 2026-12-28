@@ -603,7 +603,8 @@ async def receive_message(request: Request):
                         _is_drv = _find_driver_by_phone(conn, phone)
                         _ord = conn.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
                         # עדכן סטטוס מיד — גם לפני קבלת כמות
-                        conn.execute("UPDATE orders SET status='הושלם' WHERE id=?", (order_id,))
+                        conn.execute("UPDATE orders SET status='הושלם', closed_by='נהג', "
+                                     "closed_at=datetime('now','localtime') WHERE id=?", (order_id,))
                         if _is_drv:
                             # שמור מצב "ממתין לכמות בפועל"
                             conn.execute(
@@ -725,7 +726,12 @@ async def receive_message(request: Request):
             _oid  = _info.get("order_id")
             _qty_text = text.strip()
             print(f"[Driver] oid={_oid} qty_text={_qty_text!r}")
+            _qty_num = _qty_text.replace(",", "").replace("ליטר", "").replace("ל'", "").strip()
+            if _oid and not (_qty_num.isdigit() and int(_qty_num) > 0):
+                send_whatsapp_message(phone, "נא לשלוח רק את מספר הליטרים שסופקו, למשל: *850*")
+                return JSONResponse({"status": "ok"})
             if _oid and _qty_text:
+                _qty_text = _qty_num
                 from datetime import datetime as _dt
                 import pytz as _pytz
                 _now_il = _dt.now(_pytz.timezone("Asia/Jerusalem"))
@@ -738,6 +744,9 @@ async def receive_message(request: Request):
                     conn.execute("DELETE FROM conversation_state WHERE phone=?", (phone,))
                 print(f"[Driver] הזמנה #{_oid} עודכנה — {_qty_text} ליטר")
                 send_whatsapp_message(phone, f"✅ הזמנה #{_oid} הושלמה — *{_qty_text} ליטר* נקלטו בשעה {_delivery_time}. תודה!")
+                from scheduler import ask_next_missing_quantity
+                with get_db() as conn:
+                    ask_next_missing_quantity(conn, drv["id"], phone)
             return JSONResponse({"status": "ok"})
 
         if _drv_state and _drv_state["step"] == "driver_awaiting_cancel_reason" and msg_type == "text":
@@ -2033,10 +2042,28 @@ async def materialize_recurring_orders_endpoint(request: Request):
 
 @app.put("/api/orders/{order_id}/status")
 async def update_order_status(order_id: int, request: Request):
+    """שינוי סטטוס מהמשרד. סגירה ("הושלם") מחייבת כמות שסופקה בפועל — לפי הנהג או לפי התעודה."""
     body = await request.json()
     status = body.get("status")
     with get_db() as conn:
-        conn.execute("UPDATE orders SET status = ? WHERE id = ?", (status, order_id))
+        order = conn.execute("SELECT actual_quantity, status, closed_by FROM orders WHERE id=?", (order_id,)).fetchone()
+        if not order:
+            raise HTTPException(status_code=404, detail="הזמנה לא נמצאה")
+        if status == "הושלם":
+            qty = str(body.get("actual_quantity") or "").replace(",", "").strip() or (order["actual_quantity"] or "")
+            if not (qty.isdigit() and int(qty) > 0):
+                raise HTTPException(status_code=400, detail="חובה להזין את הכמות שסופקה בפועל (בליטרים)")
+            # מי שסגר ראשון נשאר רשום (נהג שסגר + משרד שהשלים כמות = עדיין "נהג")
+            already_closed = order["status"] == "הושלם" and order["closed_by"]
+            conn.execute(
+                """UPDATE orders SET status=?, actual_quantity=?, closed_by=?,
+                   closed_at=CASE WHEN ? THEN closed_at ELSE datetime('now','localtime') END,
+                   delivery_note=COALESCE(NULLIF(?, ''), delivery_note)
+                   WHERE id=?""",
+                (status, qty, order["closed_by"] if already_closed else "משרד", 1 if already_closed else 0,
+                 str(body.get("delivery_note") or "").strip()[:40], order_id))
+        else:
+            conn.execute("UPDATE orders SET status = ? WHERE id = ?", (status, order_id))
     return {"ok": True}
 
 

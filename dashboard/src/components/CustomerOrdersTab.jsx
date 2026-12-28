@@ -590,17 +590,30 @@ export default function CustomerOrdersTab({ onChange, workPlanData }) {
   };
 
   const handleStatusChange = async (order, status) => {
+    // סגירה ידנית מחייבת את הכמות שסופקה (לפי הנהג או לפי התעודה)
+    let extra = {};
+    if (status === 'הושלם') {
+      const qty = window.prompt(`${order.customer_name} — כמה ליטרים סופקו בפועל? (חובה)`, order.actual_quantity || '');
+      if (qty === null) return;
+      if (!(parseInt(qty.replace(/,/g, '')) > 0)) { window.alert('יש להזין מספר ליטרים'); return; }
+      const note = window.prompt('מספר תעודת משלוח (לא חובה):', order.delivery_note || '');
+      extra = { actual_quantity: qty.replace(/,/g, '').trim(), delivery_note: (note || '').trim() };
+    }
     setStatusUpdatingId(order.id);
-    setOrders(prev => prev.map(o => o.id === order.id ? { ...o, status } : o));
+    setOrders(prev => prev.map(o => o.id === order.id ? { ...o, status, ...extra } : o));
     try {
       const res = await fetch(`${API}/api/orders/${order.id}/status`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status, ...extra }),
       });
-      if (!res.ok) throw new Error();
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        if (err.detail) window.alert(err.detail);
+        throw new Error();
+      }
     } catch {
-      setOrders(prev => prev.map(o => o.id === order.id ? { ...o, status: order.status } : o));
+      setOrders(prev => prev.map(o => o.id === order.id ? order : o));
     }
     setStatusUpdatingId(null);
   };

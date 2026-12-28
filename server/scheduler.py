@@ -105,46 +105,79 @@ def _fmt_phone_local(p: str) -> str:
     return p
 
 
-def send_midday_reminders():
-    """תזכורת לנהגים עם הזמנות לא מבוצעות במהלך יום העבודה."""
+def ask_next_missing_quantity(conn, driver_id: int, phone: str) -> bool:
+    """שואל את הנהג על הכמות של הזמנה שסומנה "הושלם" בלי כמות (היום). מחזיר True אם נשאל."""
+    import json as _json
+    from datetime import date
+    row = conn.execute(
+        """SELECT * FROM orders WHERE driver_id=? AND order_date=? AND status='הושלם'
+           AND COALESCE(actual_quantity,'')='' ORDER BY sort_order, id LIMIT 1""",
+        (driver_id, date.today().isoformat())).fetchone()
+    if not row:
+        return False
+    conn.execute(
+        "INSERT OR REPLACE INTO conversation_state (phone, step, pending_order_json, updated_at) "
+        "VALUES (?, 'driver_awaiting_qty', ?, datetime('now','localtime'))",
+        (phone, _json.dumps({"order_id": row["id"]})))
+    send_whatsapp_message(phone,
+        f"📝 *חסרה כמות*\n\n📦 הזמנה #{row['id']} — *{row['customer_name']}*\n📍 {row['site_address']}\n"
+        f"כמות מוזמנת: {row['quantity']} ליטר\n\nכמה ליטרים סופקו בפועל? (הזן מספר)")
+    return True
+
+
+def send_midday_reminders(resend_cards: bool = True):
+    """נדנוד לנהגים: הזמנות של היום שלא סומנו, או שסומנו "הושלם" בלי כמות.
+    resend_cards: לשלוח שוב את כרטיסי הביצוע (בתזכורת הראשונה); בנדנוד התכוף — הודעה קצרה בלבד."""
+    import time as _time
     from datetime import date
     from whatsapp import send_order_card as _soc_rem
     today = date.today().isoformat()
     with get_db() as conn:
-        pending = [dict(r) for r in conn.execute("""
+        rows = [dict(r) for r in conn.execute("""
             SELECT o.*, d.name as driver_name, d.phone as driver_phone,
                    d.personal_phone as driver_personal_phone
-            FROM orders o
-            LEFT JOIN drivers d ON o.driver_id = d.id
-            WHERE o.order_date = ? AND (o.status IS NULL OR o.status NOT IN ('הושלם','בוטל'))
+            FROM orders o JOIN drivers d ON o.driver_id = d.id
+            WHERE o.order_date = ?
+              AND (o.status IS NULL OR o.status NOT IN ('הושלם','בוטל')
+                   OR (o.status = 'הושלם' AND COALESCE(o.actual_quantity,'') = ''))
             ORDER BY d.name, o.sort_order, o.delivery_time
         """, (today,)).fetchall()]
 
-    if not pending:
-        print("[Scheduler] תזכורת: אין הזמנות ממתינות היום")
+    if not rows:
+        print("[Scheduler] תזכורת: אין הזמנות פתוחות או בלי כמות היום")
         return
 
     by_driver: dict = {}
-    for o in pending:
-        dk = o.get("driver_name") or "ללא נהג"
-        by_driver.setdefault(dk, []).append(o)
+    for o in rows:
+        by_driver.setdefault(o["driver_id"], []).append(o)
 
-    for driver_name, orders in by_driver.items():
+    for driver_id, orders in by_driver.items():
         phone = _fmt_phone_local(orders[0].get("driver_personal_phone") or "") \
                 or _fmt_phone_local(orders[0].get("driver_phone") or "")
         if not phone:
             continue
-        msg = (
-            f"⏰ *תזכורת — הזמנות ממתינות*\n\n"
-            f"יש לך {len(orders)} הזמנות שטרם סומנו כבוצעו:\n\n"
-        )
-        for i, o in enumerate(orders, 1):
-            msg += f"{i}. *{o['customer_name']}*\n   📍 {o['site_address']} — {o['quantity']} ליטר {order_product(o)}\n"
-        msg += "\nנא לסמן ביצוע ולעדכן פרטים 📋"
+        open_orders = [o for o in orders if o["status"] != "הושלם"]
+        no_qty = [o for o in orders if o["status"] == "הושלם"]
+        msg = "⏰ *תזכורת — הזמנות של היום*\n"
+        if open_orders:
+            msg += f"\n{len(open_orders)} הזמנות שטרם סומנו:\n"
+            for i, o in enumerate(open_orders, 1):
+                msg += f"{i}. *{o['customer_name']}* — {o['site_address']}\n"
+        if no_qty:
+            msg += f"\n{len(no_qty)} הזמנות שסומנו בלי כמות שסופקה:\n"
+            msg += "".join(f"• *{o['customer_name']}* (#{o['id']})\n" for o in no_qty)
+        msg += "\nנא לסמן ביצוע/ביטול ולעדכן כמות 📋"
+        if not resend_cards and open_orders:
+            msg += "\n(כפתורי הביצוע בהודעות הקודמות, או שלח *סידור*)"
         send_whatsapp_message(phone, msg)
-        # שלח מחדש את כפתורי הביצוע
-        for i, o in enumerate(orders, 1):
-            _soc_rem(phone, o, i, len(orders))
+        for i, o in enumerate(open_orders if resend_cards else [], 1):
+            _time.sleep(1)  # שומר על סדר הכרטיסים אצל הנהג
+            _soc_rem(phone, o, i, len(open_orders))
+        if no_qty:
+            with get_db() as conn:
+                busy = conn.execute("SELECT step FROM conversation_state WHERE phone=?", (phone,)).fetchone()
+                if not busy:
+                    ask_next_missing_quantity(conn, driver_id, phone)
     print(f"[Scheduler] תזכורת נשלחה ל-{len(by_driver)} נהגים")
 
 
@@ -235,6 +268,18 @@ def start_scheduler(hour: int = 14, minute: int = 0,
         CronTrigger(hour=end_of_day_hour, minute=end_of_day_minute, timezone="Asia/Jerusalem"),
         id="end_of_day", replace_existing=True,
     )
+    # נדנוד לנהגים על הזמנות היום שלא נסגרו או בלי כמות (א׳–ו׳):
+    # 15:00 תזכורת עם הכרטיסים, ומ-16:00 עד 19:50 הודעה קצרה כל 10 דקות. נעצר כשהכול סגור.
+    scheduler.add_job(
+        send_midday_reminders,
+        CronTrigger(day_of_week="sun,mon,tue,wed,thu,fri", hour=15, minute=0, timezone="Asia/Jerusalem"),
+        id="driver_nag_first", replace_existing=True, max_instances=1, coalesce=True,
+    )
+    scheduler.add_job(
+        send_midday_reminders, kwargs={"resend_cards": False},
+        trigger=CronTrigger(day_of_week="sun,mon,tue,wed,thu,fri", hour="16-19", minute="*/10", timezone="Asia/Jerusalem"),
+        id="driver_nag", replace_existing=True, max_instances=1, coalesce=True,
+    )
     scheduler.add_job(
         cleanup_old_orders,
         CronTrigger(hour=1, minute=0, timezone="Asia/Jerusalem"),
@@ -256,6 +301,7 @@ def start_scheduler(hour: int = 14, minute: int = 0,
     print(f"[Scheduler] יצירת הזמנות קבועות: 00:10")
     print("[Scheduler] *** סידור למנהל: ידני בלבד (כפתור בדשבורד) ***")
     print(f"[Scheduler] סגירת יום (ביצוע לא מדווח): {end_of_day_hour:02d}:{end_of_day_minute:02d}")
+    print("[Scheduler] נדנוד לנהגים: 15:00, ואז כל 10 דקות 16:00–19:50 (א׳–ו׳)")
 
 
 def reschedule(hour: int, minute: int):

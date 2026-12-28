@@ -1964,11 +1964,42 @@ async function deleteOrder(id) {
   if (document.getElementById('drivers').classList.contains('active')) loadDrivers();
 }
 
-async function updateStatus(id, status) {
-  await fetch(`/api/orders/${id}/status`, {
+// סגירה ידנית ("הושלם") מחייבת את הכמות שסופקה — אחרי בירור עם הנהג או לפי התעודה
+function askCloseDetails(order) {
+  const name = order ? `${order.customer_name} — ` : '';
+  const qty = prompt(`${name}כמה ליטרים סופקו בפועל? (חובה)`, order && order.actual_quantity ? order.actual_quantity : '');
+  if (qty === null) return null;
+  if (!(parseInt(qty.replace(/,/g, '')) > 0)) { alert('יש להזין מספר ליטרים'); return null; }
+  const note = prompt('מספר תעודת משלוח (לא חובה):', order && order.delivery_note ? order.delivery_note : '');
+  return { actual_quantity: qty.replace(/,/g, '').trim(), delivery_note: (note || '').trim() };
+}
+
+function findOrder(id) {
+  const all = [...(window._allOrders || (typeof _allOrders !== 'undefined' ? _allOrders : [])),
+               ...(window._tasksWeek || []).flatMap(d => Object.values(d.orders_by_date || {}).flat())];
+  return all.find(o => o.id === id);
+}
+
+async function setOrderStatus(id, status) {
+  let extra = {};
+  if (status === 'הושלם') {
+    extra = askCloseDetails(findOrder(id));
+    if (!extra) return false;
+  }
+  const res = await fetch(`/api/orders/${id}/status`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ status })
+    body: JSON.stringify({ status, ...extra })
   });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    alert(err.detail || 'שגיאה בעדכון הסטטוס');
+    return false;
+  }
+  return true;
+}
+
+async function updateStatus(id, status) {
+  await setOrderStatus(id, status);
   loadOrders();
   if (document.getElementById('home').classList.contains('active')) loadHome();
 }
@@ -1978,13 +2009,10 @@ async function completeAllForDate(date) {
     .filter(o => (o.order_date || 'ללא תאריך') === date && o.status !== 'הושלם')
     .map(o => o.id);
   if (!ids.length) return;
-  if (!confirm(`לסמן ${ids.length} הזמנות כהושלמו?\nלא ניתן לבטל אוטומטית.`)) return;
-  await Promise.all(ids.map(id =>
-    fetch(`/api/orders/${id}/status`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'הושלם' })
-    })
-  ));
+  if (!confirm(`לסמן ${ids.length} הזמנות כהושלמו?\nלכל הזמנה תתבקש להזין את הכמות שסופקה.`)) return;
+  for (const id of ids) {
+    if (!(await setOrderStatus(id, 'הושלם'))) break;
+  }
   loadOrders();
   if (document.getElementById('home').classList.contains('active')) loadHome();
 }
@@ -3629,11 +3657,8 @@ function startTasksAutoRefresh() {
 }
 
 async function updateTaskStatus(id, status, el) {
+  if (!(await setOrderStatus(id, status))) { loadTasks(); return; }
   el.className = `status-pill s-${status}`;
-  await fetch(`/api/orders/${id}/status`, {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ status })
-  });
   if (document.getElementById('orders').classList.contains('active')) loadOrders();
   if (document.getElementById('home').classList.contains('active'))   loadHome();
   // רענן את הטבלה התחתונה אם נמצאים במשימות

@@ -198,6 +198,9 @@ def init_db():
         for col in [
             'price_before_vat REAL DEFAULT 0',
             'driver_price TEXT DEFAULT ""',
+            'closed_by TEXT DEFAULT ""',
+            'closed_at TEXT DEFAULT ""',
+            'delivery_note TEXT DEFAULT ""',
             'price_per_liter REAL DEFAULT 0',
             'payment_status TEXT DEFAULT "לא שולם"',
             'payment_method TEXT DEFAULT ""',
