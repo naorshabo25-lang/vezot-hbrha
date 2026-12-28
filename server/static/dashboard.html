@@ -861,7 +861,7 @@
           <label style="font-size:0.78em;color:#64748b">עד</label><input type="date" id="inv-to" style="max-width:170px" onchange="loadReconcile()" />
         </div>
         <div style="font-size:0.74em;color:#64748b;margin-bottom:8px;line-height:1.6">
-          לכל משאית: מלאי פתיחה + העמסות − אספקות ללקוחות − פריקות/העברות = מה שאמור להישאר.
+          לכל משאית (לפי הנהג הקבוע שלה): מלאי פתיחה + העמסות − אספקות ללקוחות − פריקות/העברות = מה שאמור להישאר.
           <b>ספירת מלאי</b> (מדידה בפועל) מראה את הפער: <span style="color:#b91c1c;font-weight:700">חוסר</span> = סולר שלא נמצא.
         </div>
         <div id="inv-reconcile" style="overflow-x:auto"></div>
@@ -1379,13 +1379,14 @@ async function loadInventory() {
   if (!from.value) { from.value = localISODate(0).slice(0, 8) + '01'; to.value = localISODate(0); }
   const r = await fetch('/api/inventory');
   _inv = await r.json();
-  document.getElementById('inv-start').textContent = `אספקות נספרות מ-${invDate(_inv.start)} · כדאי להתחיל בספירת מלאי לכל משאית ומיכל`;
+  document.getElementById('inv-start').innerHTML = `אספקות נספרות מ-${invDate(_inv.start)} · כדאי להתחיל בספירת מלאי לכל משאית ומיכל` +
+    (_inv.unassigned_drivers.length ? `<div style="color:#b45309;font-weight:600">⚠️ לא משויכים למשאית (האספקות שלהם לא נספרות): ${_inv.unassigned_drivers.map(invEsc).join(', ')} — לשייך בניהול צי מכליות</div>` : '');
   const sel = document.getElementById('inv-tank-product');
   if (!sel.options.length) sel.innerHTML = _inv.products.map(p => `<option>${invEsc(p)}</option>`).join('');
   const movSel = document.getElementById('inv-mov-driver');
   const cur = movSel.value;
   movSel.innerHTML = '<option value="">כל המשאיות והמיכלים</option>' +
-    _inv.trucks.map(t => `<option value="${t.driver_id}">${invEsc(t.name)}</option>`).join('');
+    _inv.trucks.map(t => `<option value="${t.truck_id}">${invEsc(t.name)}</option>`).join('');
   movSel.value = cur;
   renderInvTrucks(); renderInvTanks();
   loadReconcile(); loadMovements();
@@ -1407,19 +1408,20 @@ function renderInvTrucks() {
     const deliv = Object.values(t.delivered_today).reduce((a, b) => a + b, 0);
     const over = t.volume && Object.values(t.stock).reduce((a, b) => a + b, 0) > t.volume * 1.02;
     return `<tr>
-      <td><strong>${invEsc(t.name)}</strong>${t.truck_number ? `<div style="font-size:0.78em;color:#94a3b8">${invEsc(t.truck_number)}</div>` : ''}</td>
+      <td><strong>${invEsc(t.name)}</strong>${t.plate ? ` <span style="font-size:0.78em;color:#94a3b8">${invEsc(t.plate)}</span>` : ''}
+        <div style="font-size:0.8em;color:${t.driver_name ? '#475569' : '#b45309'}">${t.driver_name ? '👤 ' + invEsc(t.driver_name) : '⚠️ אין נהג קבוע'}</div></td>
       ${prods.map(p => `<td>${invQtyCell(t.stock[p])}</td>`).join('')}
       <td style="font-size:0.85em">⬇️ ${invNum(loaded)} · ⛽ ${invNum(deliv)}${over ? '<div style="color:#b45309;font-size:0.85em">⚠️ מעל נפח המכלית</div>' : ''}</td>
       <td style="font-size:0.82em;color:#64748b">${invDate(t.last_count)}</td>
       <td style="white-space:nowrap">
-        <button class="btn btn-sm" style="background:#f1f5f9;color:#374151" onclick="invOpenCount('truck:${t.driver_id}')">📏 ספירה</button>
-        <button class="btn btn-sm" style="background:#f1f5f9;color:#374151" onclick="invCopyLink(${t.driver_id})">🔗 קישור</button>
-        <button class="btn btn-sm" style="background:#dcfce7;color:#166534" onclick="invSendLink(${t.driver_id}, this)">📲 שלח לנהג</button>
+        <button class="btn btn-sm" style="background:#f1f5f9;color:#374151" onclick="invOpenCount('truck:${t.truck_id}')">📏 ספירה</button>
+        ${t.driver_id ? `<button class="btn btn-sm" style="background:#f1f5f9;color:#374151" onclick="invCopyLink(${t.driver_id})">🔗 קישור</button>
+        <button class="btn btn-sm" style="background:#dcfce7;color:#166534" onclick="invSendLink(${t.driver_id}, this)">📲 שלח לנהג</button>` : ''}
       </td></tr>`;
   }).join('');
   document.getElementById('inv-trucks').innerHTML = `<table>
-    <thead><tr><th>נהג</th>${prods.map(p => `<th>${invEsc(p)} (ל')</th>`).join('')}<th>היום: הועמס · סופק</th><th>ספירה אחרונה</th><th></th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="9" style="color:#94a3b8">אין נהגים</td></tr>'}</tbody></table>`;
+    <thead><tr><th>משאית</th>${prods.map(p => `<th>${invEsc(p)} (ל')</th>`).join('')}<th>היום: הועמס · סופק</th><th>ספירה אחרונה</th><th></th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="9" style="color:#94a3b8">אין משאיות — מוסיפים בניהול צי מכליות</td></tr>'}</tbody></table>`;
 }
 
 function renderInvTanks() {
@@ -1473,7 +1475,7 @@ async function loadReconcile() {
           <td>${invQtyCell(x.closing)}</td></tr>`).join('')}
         </tbody></table></td></tr>`);
   }));
-  box.innerHTML = `<table><thead><tr><th>נהג</th><th>מוצר</th><th>הועמס</th><th>סופק ללקוחות</th><th>פריקות/העברות</th><th>ספירה</th><th>מלאי בסוף</th></tr></thead>
+  box.innerHTML = `<table><thead><tr><th>משאית</th><th>מוצר</th><th>הועמס</th><th>סופק ללקוחות</th><th>פריקות/העברות</th><th>ספירה</th><th>מלאי בסוף</th></tr></thead>
     <tbody>${rows.join('')}</tbody></table>`;
 }
 
@@ -1484,7 +1486,7 @@ function invToggleDays(i, p) {
 
 async function loadMovements() {
   const driver = document.getElementById('inv-mov-driver').value;
-  const r = await fetch(`/api/inventory/movements?date_from=${localISODate(-30)}${driver ? '&driver_id=' + driver : ''}`);
+  const r = await fetch(`/api/inventory/movements?date_from=${localISODate(-30)}${driver ? '&truck_id=' + driver : ''}`);
   const list = await r.json();
   const color = { 'העמסה': '#1d4ed8', 'פריקה למיכל': '#7c3aed', 'קליטה למיכל': '#0f766e', 'ספירה': '#b45309', 'אספקות': '#64748b', 'העברה': '#475569' };
   document.getElementById('inv-movements').innerHTML = list.length ? `<table>
@@ -1501,7 +1503,7 @@ async function loadMovements() {
 function invPlaceOptions(kinds, selected) {
   const opts = [];
   if (kinds.includes('tank')) _inv.tanks.forEach(t => opts.push([`tank:${t.id}`, `🛢️ ${t.name} (${t.product})`]));
-  if (kinds.includes('truck')) _inv.trucks.forEach(t => opts.push([`truck:${t.driver_id}`, `🚛 ${t.name}`]));
+  if (kinds.includes('truck')) _inv.trucks.forEach(t => opts.push([`truck:${t.truck_id}`, `🚛 ${t.name}${t.driver_name ? ' (' + t.driver_name + ')' : ''}`]));
   if (kinds.includes('terminal')) opts.push(['terminal', '🏭 מסוף']);
   if (kinds.includes('supplier')) opts.push(['supplier', '🚚 ספק']);
   return opts.map(([v, l]) => `<option value="${v}" ${v === selected ? 'selected' : ''}>${invEsc(l)}</option>`).join('');
@@ -1673,7 +1675,7 @@ function renderDelivered(orders) {
     </div>`;
   const drivers = Object.entries(byDriver).sort((a, b) => b[1].liters - a[1].liters).map(([name, d]) => `
     <div style="display:flex;justify-content:space-between;gap:10px;padding:6px 10px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0">
-      <span style="font-weight:700;color:#1e293b">${name}</span>
+      <span style="font-weight:700;color:#1e293b">${name}${_homeTruckOf[name] ? `<span style="font-weight:500;color:#94a3b8;font-size:0.85em"> · 🚛 ${_homeTruckOf[name]}</span>` : ''}</span>
       <span style="font-weight:800;color:#15803d;font-variant-numeric:tabular-nums">${num(d.liters)} ל'
         <span style="font-weight:500;color:#94a3b8;font-size:0.85em">· ${d.orders} הזמנות</span></span>
     </div>`).join('');
@@ -1694,9 +1696,15 @@ function renderDelivered(orders) {
     </div>${warn}`;
 }
 
+let _homeTruckOf = {};
 async function loadHome() {
   const res = await fetch('/api/orders');
   const orders = await res.json();
+  try {
+    const trucks = await (await fetch('/api/fleet/trucks')).json();
+    _homeTruckOf = {};
+    trucks.forEach(t => { if (t.driver_name) _homeTruckOf[t.driver_name] = t.name; });
+  } catch (e) { /* בלי שמות משאיות */ }
 
   // חשב כל חודש בנפרד
   const now = new Date();

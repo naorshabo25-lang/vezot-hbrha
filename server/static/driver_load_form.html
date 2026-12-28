@@ -162,7 +162,7 @@
     const tanks = info.tanks.map(t => ['tank:' + t.id, `🛢️ ${t.name} (${t.product})`]);
     let places = tanks;
     if (pick.action === 'load') {
-      places = [...tanks, ['terminal', '🏭 מסוף / חברת דלק'], ...info.drivers.map(d => ['truck:' + d.id, `🚛 משאית ${d.name}`])];
+      places = [...tanks, ['terminal', '🏭 מסוף / חברת דלק'], ...info.trucks.map(t => ['truck:' + t.id, `🚛 ${t.name}`])];
       $('place-label').textContent = 'מאיפה העמסת?';
     } else {
       $('place-label').textContent = 'לאיזה מיכל פרקת?';
@@ -198,7 +198,7 @@
       row.className = 'move';
       const left = document.createElement('div');
       const title = document.createElement('div');
-      const loadedHere = m.dst_type === 'truck' && m.dst_id === info.driver_id;
+      const loadedHere = m.dst_type === 'truck' && m.dst_id === info.truck_id;
       title.textContent = m.kind === 'ספירה' ? 'תיקון לפי ספירה במשרד'
         : loadedHere ? `העמסה מ${m.src_label}` : `${m.kind === 'העמסה' ? 'העברה' : m.kind} ל${m.dst_label}`;
       const small = document.createElement('small');
@@ -227,8 +227,9 @@
   async function load() {
     const r = await fetch(`${base}/info`);
     info = await r.json();
+    if (info.status === 'no_truck') return showMessage('🚛', `שלום ${info.name}`, 'עוד לא שויכה לך משאית במערכת. נא לפנות למשרד.');
     if (info.status !== 'ok') return showMessage('⚠️', 'הקישור אינו תקף', 'נא לפנות למשרד.');
-    $('driver').textContent = info.name;
+    $('driver').textContent = `${info.name} · 🚛 ${info.truck}`;
     $('message').style.display = 'none';
     $('main').style.display = '';
     render();

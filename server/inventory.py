@@ -1,7 +1,8 @@
-"""מלאי דלק: משאיות (לפי נהג) ומיכלי מגרש, לכל מוצר בנפרד.
+"""מלאי דלק: משאיות (מ"ניהול צי מכליות", fleet_trucks) ומיכלי מגרש, לכל מוצר בנפרד.
 
+לכל משאית נהג קבוע (fleet_trucks.driver_id). הזמנות שהנהג סיפק יורדות מהמשאית שלו.
 המלאי מחושב תמיד מהתנועות, לא נשמר כמספר:
-  משאית = העמסות אליה − יציאות ממנה − הזמנות שסופקו (הושלם, כמות בפועל)
+  משאית = העמסות אליה − יציאות ממנה − הזמנות שהנהג שלה סיפק (הושלם, כמות בפועל)
   מיכל  = כניסות (קליטה מספק / פריקה ממשאית) − העמסות ממנו
 ספירה ידנית נשמרת כתנועת "תיקון ספירה" בהפרש בין המדוד למחושב.
 
@@ -24,7 +25,8 @@ MAX_QTY = 60000
 # count=תיקון ספירה, customers=אספקות שהועברו לארכיון כשההזמנות נמחקו בניקוי
 PLACES_WITH_ID = ("truck", "tank")
 PLACES_NO_ID = ("terminal", "supplier", "count", "customers")
-PLACE_LABEL = {"terminal": "מסוף", "supplier": "ספק", "count": "תיקון ספירה", "customers": "לקוחות (ארכיון)"}
+PLACE_LABEL = {"terminal": "מסוף", "supplier": "ספק", "count": "תיקון ספירה", "customers": "לקוחות (ארכיון)",
+               "old_driver": "נהג (לפני שיוך משאית)"}
 
 router = APIRouter()
 
@@ -74,6 +76,37 @@ def init_tables(conn):
         pass
     # הזמנות מלפני הפעלת המלאי לא נספרות — הספירה הראשונה קובעת את נקודת ההתחלה
     conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('inventory_start', ?)", (_today(),))
+    # בגרסה הראשונה "truck" היה מזהה נהג — עוברים למזהה משאית לפי הנהג הקבוע שלה
+    if not conn.execute("SELECT 1 FROM settings WHERE key='inventory_by_truck'").fetchone():
+        trucks = _driver_trucks(conn)
+        for side in ("src", "dst"):
+            for r in conn.execute(f"SELECT id, {side}_id AS pid FROM fuel_movements WHERE {side}_type='truck'").fetchall():
+                tid = trucks.get(r["pid"])
+                conn.execute(f"UPDATE fuel_movements SET {side}_type=?, {side}_id=? WHERE id=?",
+                             ("truck", tid, r["id"]) if tid else ("old_driver", r["pid"], r["id"]))
+        conn.execute("INSERT INTO settings (key, value) VALUES ('inventory_by_truck', '1')")
+
+
+def _driver_trucks(conn) -> dict:
+    """{driver_id: truck_id} — המשאית הקבועה של כל נהג."""
+    out = {}
+    for r in conn.execute("SELECT id, driver_id FROM fleet_trucks WHERE driver_id IS NOT NULL ORDER BY id"):
+        out.setdefault(r["driver_id"], r["id"])
+    return out
+
+
+def truck_of_driver(conn, driver_id):
+    return _driver_trucks(conn).get(driver_id)
+
+
+def _trucks(conn):
+    return conn.execute(
+        "SELECT t.id, t.name, t.plate_number, t.tanker_volume, t.driver_id, d.name AS driver_name "
+        "FROM fleet_trucks t LEFT JOIN drivers d ON d.id=t.driver_id ORDER BY t.name").fetchall()
+
+
+def truck_label(t) -> str:
+    return f"{t['name']} ({t['driver_name']})" if t["driver_name"] else t["name"]
 
 
 def _start(conn) -> str:
@@ -134,22 +167,34 @@ def _deliveries(conn, date_from: str, date_to: str = "9999-12-31") -> dict:
     return out
 
 
+def _truck_deliveries(conn, date_from: str, date_to: str = "9999-12-31") -> dict:
+    """{truck_id: {product: liters}} — אספקות הנהג הקבוע של כל משאית."""
+    trucks, out = _driver_trucks(conn), {}
+    for did, by_p in _deliveries(conn, date_from, date_to).items():
+        tid = trucks.get(did)
+        if tid is None:
+            continue
+        t = out.setdefault(tid, _empty())
+        for p, q in by_p.items():
+            t[p] += q
+    return out
+
+
 def balances(conn) -> dict:
-    """{"trucks": {driver_id: {product: qty}}, "tanks": {tank_id: {product: qty}}}"""
+    """{"trucks": {truck_id: {product: qty}}, "tanks": {tank_id: {product: qty}}}"""
     mov = _movement_balances(conn)
-    deliv = _deliveries(conn, _start(conn))
     trucks, tanks = {}, {}
     for (kind, pid), b in mov.items():
         (trucks if kind == "truck" else tanks)[pid] = b
-    for did, d in deliv.items():
-        t = trucks.setdefault(did, _empty())
+    for tid, d in _truck_deliveries(conn, _start(conn)).items():
+        t = trucks.setdefault(tid, _empty())
         for p, q in d.items():
             t[p] -= q
     return {"trucks": trucks, "tanks": tanks}
 
 
-def truck_stock(conn, driver_id: int) -> dict:
-    return balances(conn)["trucks"].get(driver_id, _empty())
+def truck_stock(conn, truck_id: int) -> dict:
+    return balances(conn)["trucks"].get(truck_id, _empty())
 
 
 def archive_deliveries(conn, before: str):
@@ -157,13 +202,13 @@ def archive_deliveries(conn, before: str):
     start = _start(conn)
     if before <= start:
         return
-    for did, by_p in _deliveries(conn, start, before_minus(before)).items():
+    for tid, by_p in _truck_deliveries(conn, start, before_minus(before)).items():
         for p, q in by_p.items():
             if q:
                 conn.execute(
                     "INSERT INTO fuel_movements (moved_at, product, quantity, src_type, src_id, dst_type, note, reported_by) "
                     "VALUES (?,?,?,?,?,?,?,?)",
-                    (f"{before} 00:00:00", p, q, "truck", did, "customers",
+                    (f"{before} 00:00:00", p, q, "truck", tid, "customers",
                      f"סיכום אספקות {start} עד {before}", "מערכת"))
     conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('inventory_start', ?)", (before,))
 
@@ -177,14 +222,16 @@ def before_minus(iso: str) -> str:
 # ── שמות מקומות ──────────────────────────────────────────────────────────────
 
 def _names(conn) -> dict:
-    names = {("truck", r["id"]): f"משאית {r['name']}" for r in conn.execute("SELECT id, name FROM drivers")}
+    names = {("truck", t["id"]): truck_label(t) if re.search("משאית|מכלית|טנדר", t["name"]) else f"משאית {truck_label(t)}"
+             for t in _trucks(conn)}
+    names.update({("old_driver", r["id"]): f"נהג {r['name']}" for r in conn.execute("SELECT id, name FROM drivers")})
     names.update({("tank", r["id"]): r["name"] if "מיכל" in r["name"] else f"מיכל {r['name']}"
                   for r in conn.execute("SELECT id, name FROM yard_tanks")})
     return names
 
 
 def place_label(names: dict, kind: str, pid) -> str:
-    if kind in PLACES_WITH_ID:
+    if kind in PLACES_WITH_ID or kind == "old_driver":
         return names.get((kind, pid), f"{kind} #{pid}")
     return PLACE_LABEL.get(kind, kind)
 
@@ -200,8 +247,8 @@ def _parse_place(value: str):
 
 
 def _check_place(conn, kind, pid):
-    if kind == "truck" and not conn.execute("SELECT 1 FROM drivers WHERE id=?", (pid,)).fetchone():
-        raise HTTPException(status_code=400, detail="נהג לא נמצא")
+    if kind == "truck" and not conn.execute("SELECT 1 FROM fleet_trucks WHERE id=?", (pid,)).fetchone():
+        raise HTTPException(status_code=400, detail="משאית לא נמצאה")
     if kind == "tank":
         tank = conn.execute("SELECT * FROM yard_tanks WHERE id=? AND active=1", (pid,)).fetchone()
         if not tank:
@@ -283,7 +330,10 @@ def driver_load_message(driver_id: int) -> tuple[str, str]:
     """(טקסט, קישור) לתשובת הבוט לנהג שכתב 'העמסה' / 'מלאי'."""
     url = load_url(driver_id)
     with get_db() as conn:
-        stock = truck_stock(conn, driver_id)
+        tid = truck_of_driver(conn, driver_id)
+        stock = truck_stock(conn, tid) if tid else None
+    if stock is None:
+        return ("⚠️ עוד לא שויכה לך משאית במערכת — המשרד צריך לשייך אותך למשאית בניהול צי מכליות.", url)
     return (f"⛽ *המלאי במשאית שלך כרגע:*\n{stock_text(stock)}\n\n"
             "לעדכון העמסה (ממיכל במגרש, ממשאית אחרת או מהמסוף) או פריקה למיכל — לחץ על הכפתור 👇", url)
 
@@ -309,14 +359,14 @@ DRIVER_COMMANDS = ("העמסה", "העמסות", "מלאי", "פריקה", "עד
 def admin_summary() -> str:
     with get_db() as conn:
         b = balances(conn)
-        drivers = conn.execute("SELECT id, name FROM drivers ORDER BY name").fetchall()
+        trucks = _trucks(conn)
         tanks = conn.execute("SELECT * FROM yard_tanks WHERE active=1 ORDER BY name").fetchall()
     lines = ["⛽ *מלאי כרגע*", "", "*משאיות:*"]
-    for d in drivers:
-        s = b["trucks"].get(d["id"])
+    for t in trucks:
+        s = b["trucks"].get(t["id"])
         if not s or not any(round(q) for q in s.values()):
             continue
-        lines.append(f"🚛 {d['name']}: " + " · ".join(f"{p} {fmt(q)}" for p, q in s.items() if round(q)))
+        lines.append(f"🚛 {truck_label(t)}: " + " · ".join(f"{p} {fmt(q)}" for p, q in s.items() if round(q)))
     if lines[-1] == "*משאיות:*":
         lines.append("אין מלאי רשום")
     if tanks:
@@ -346,25 +396,29 @@ def driver_load_info(token: str):
         d = _driver_by_token(conn, token)
         if not d:
             return {"status": "invalid"}
+        tid = truck_of_driver(conn, d["id"])
+        if not tid:
+            return {"status": "no_truck", "name": d["name"]}
         names = _names(conn)
-        stock = truck_stock(conn, d["id"])
+        stock = truck_stock(conn, tid)
         tanks = [{"id": t["id"], "name": t["name"], "product": norm_product(t["product"])}
                  for t in conn.execute("SELECT * FROM yard_tanks WHERE active=1 ORDER BY name")]
-        others = [{"id": r["id"], "name": r["name"]} for r in
-                  conn.execute("SELECT id, name FROM drivers WHERE id<>? ORDER BY name", (d["id"],))]
+        all_trucks = _trucks(conn)
+        mine = next(t for t in all_trucks if t["id"] == tid)
+        others = [{"id": t["id"], "name": truck_label(t)} for t in all_trucks if t["id"] != tid]
         today = _today()
         rows = conn.execute(
             "SELECT * FROM fuel_movements WHERE moved_at>=? AND "
             "((src_type='truck' AND src_id=?) OR (dst_type='truck' AND dst_id=?)) ORDER BY moved_at DESC, id DESC",
-            (today, d["id"], d["id"])).fetchall()
+            (today, tid, tid)).fetchall()
         delivered = _deliveries(conn, today, today).get(d["id"], _empty())
     moves = []
     for r in rows:
         m = _movement_dict(r, names)
         m["can_delete"] = r["reported_by"] == "נהג" and r["driver_id"] == d["id"]
         moves.append(m)
-    return {"status": "ok", "name": d["name"], "driver_id": d["id"], "products": PRODUCTS, "stock": stock, "tanks": tanks,
-            "drivers": others, "today": moves, "delivered_today": delivered}
+    return {"status": "ok", "name": d["name"], "truck": mine["name"], "truck_id": tid, "products": PRODUCTS,
+            "stock": stock, "tanks": tanks, "trucks": others, "today": moves, "delivered_today": delivered}
 
 
 @router.post("/order-form/load/{token}")
@@ -374,7 +428,10 @@ def driver_load_submit(token: str, body: dict = Body(...)):
         d = _driver_by_token(conn, token)
         if not d:
             raise HTTPException(status_code=404, detail="הקישור אינו תקף")
-        me = ("truck", d["id"])
+        tid = truck_of_driver(conn, d["id"])
+        if not tid:
+            raise HTTPException(status_code=400, detail="עוד לא שויכה לך משאית — פנה למשרד")
+        me = ("truck", tid)
         if action == "load":
             src = _parse_place(body.get("source"))
             if src[0] == "supplier":
@@ -391,7 +448,7 @@ def driver_load_submit(token: str, body: dict = Body(...)):
         qty = _qty(body.get("quantity"))
         mid = add_movement(conn, src, dst, product, qty, str(body.get("note") or "").strip(),
                            reported_by="נהג", driver_id=d["id"])
-        stock = truck_stock(conn, d["id"])
+        stock = truck_stock(conn, tid)
     return {"ok": True, "id": mid, "product": product, "quantity": qty, "stock": stock}
 
 
@@ -416,9 +473,14 @@ def inventory_overview():
     today = _today()
     with get_db() as conn:
         b = balances(conn)
-        drivers = conn.execute("SELECT id, name, truck_number, tanker_volume FROM drivers ORDER BY name").fetchall()
+        trucks = _trucks(conn)
         tanks = conn.execute("SELECT * FROM yard_tanks WHERE active=1 ORDER BY name").fetchall()
-        delivered = _deliveries(conn, today, today)
+        delivered = _truck_deliveries(conn, today, today)
+        # נהגים שסיפקו היום בלי משאית משויכת — האספקה שלהם לא יורדת מאף משאית
+        assigned = _driver_trucks(conn)
+        unassigned = sorted({r["name"] for r in conn.execute(
+            "SELECT DISTINCT d.id, d.name FROM orders o JOIN drivers d ON d.id=o.driver_id "
+            "WHERE o.status='הושלם' AND o.order_date>=?", (_start(conn),)) if r["id"] not in assigned})
         loaded = {}
         for r in conn.execute("SELECT dst_id, product, quantity FROM fuel_movements "
                               "WHERE dst_type='truck' AND src_type<>'count' AND moved_at>=?", (today,)):
@@ -430,12 +492,14 @@ def inventory_overview():
         start = _start(conn)
     return {
         "products": PRODUCTS, "start": start,
-        "trucks": [{"driver_id": d["id"], "name": d["name"], "truck_number": d["truck_number"] or "",
-                    "volume": parse_qty(d["tanker_volume"]),
-                    "stock": b["trucks"].get(d["id"], _empty()),
-                    "loaded_today": loaded.get(d["id"], _empty()),
-                    "delivered_today": delivered.get(d["id"], _empty()),
-                    "last_count": last_counts.get(("truck", d["id"]), "")} for d in drivers],
+        "unassigned_drivers": unassigned,
+        "trucks": [{"truck_id": t["id"], "name": t["name"], "plate": t["plate_number"] or "",
+                    "driver_id": t["driver_id"], "driver_name": t["driver_name"] or "",
+                    "volume": parse_qty(t["tanker_volume"]),
+                    "stock": b["trucks"].get(t["id"], _empty()),
+                    "loaded_today": loaded.get(t["id"], _empty()),
+                    "delivered_today": delivered.get(t["id"], _empty()),
+                    "last_count": last_counts.get(("truck", t["id"]), "")} for t in trucks],
         "tanks": [{"id": t["id"], "name": t["name"], "product": norm_product(t["product"]),
                    "capacity": t["capacity"] or 0,
                    "balance": b["tanks"].get(t["id"], _empty())[norm_product(t["product"])],
@@ -449,14 +513,15 @@ def _day(moved_at: str) -> str:
 
 @router.get("/api/inventory/reconcile")
 def reconcile(date_from: str, date_to: str):
-    """התאמה לכל נהג ולכל יום: פתיחה + העמסות − אספקות − פריקות/העברות = צפוי.
+    """התאמה לכל משאית ולכל יום: פתיחה + העמסות − אספקות − פריקות/העברות = צפוי.
     ספירה בפועל מראה את הפער (חוסר/עודף) מול מה שהיה צריך להיות."""
     if not (re.fullmatch(r"\d{4}-\d\d-\d\d", date_from or "") and re.fullmatch(r"\d{4}-\d\d-\d\d", date_to or "")):
         raise HTTPException(status_code=400, detail="טווח תאריכים לא תקין")
     with get_db() as conn:
         start = _start(conn)
-        drivers = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM drivers")}
-        # שורה לכל (נהג, יום, מוצר)
+        truck_names = {t["id"]: truck_label(t) for t in _trucks(conn)}
+        driver_truck = _driver_trucks(conn)
+        # שורה לכל (משאית, יום, מוצר)
         rows = {}
 
         def row(did, day, p):
@@ -491,11 +556,13 @@ def reconcile(date_from: str, date_to: str):
                 "SELECT driver_id, order_date, product, quantity, actual_quantity FROM orders "
                 "WHERE status='הושלם' AND driver_id IS NOT NULL AND order_date>=? AND order_date<=?",
                 (start, date_to)):
-            p, q = norm_product(o["product"]), delivered_qty(o)
-            if o["order_date"] < date_from:
-                add_open(o["driver_id"], p, -q)
+            p, q, tid = norm_product(o["product"]), delivered_qty(o), driver_truck.get(o["driver_id"])
+            if tid is None:
                 continue
-            rr = row(o["driver_id"], o["order_date"], p)
+            if o["order_date"] < date_from:
+                add_open(tid, p, -q)
+                continue
+            rr = row(tid, o["order_date"], p)
             rr["delivered"] += q
             rr["orders"] += 1
             rr["no_qty"] += 0 if parse_qty(o["actual_quantity"]) else 1
@@ -509,7 +576,7 @@ def reconcile(date_from: str, date_to: str):
         expected = open_q + rr["loaded"] - rr["delivered"] - rr["out"]
         closing = expected + rr["count_diff"]
         opening[key] = closing
-        d = result.setdefault(did, {"driver_id": did, "name": drivers.get(did, f"נהג #{did}"), "days": [],
+        d = result.setdefault(did, {"truck_id": did, "name": truck_names.get(did, f"משאית #{did}"), "days": [],
                                     "totals": {}})
         d["days"].append({"date": day, "product": p, "opening": round(open_q, 1), **{k: round(v, 1) if isinstance(v, float) else v for k, v in rr.items()},
                           "expected": round(expected, 1), "closing": round(closing, 1)})
@@ -523,21 +590,21 @@ def reconcile(date_from: str, date_to: str):
             t["surplus"] += rr["count_diff"]
     for d in result.values():
         for p, t in d["totals"].items():
-            t["closing"] = round(opening.get((d["driver_id"], p), 0.0), 1)
+            t["closing"] = round(opening.get((d["truck_id"], p), 0.0), 1)
             for k in ("loaded", "delivered", "out", "shortage", "surplus"):
                 t[k] = round(t[k], 1)
     return sorted(result.values(), key=lambda d: d["name"])
 
 
 @router.get("/api/inventory/movements")
-def list_movements(date_from: str = "", date_to: str = "", driver_id: int = None):
+def list_movements(date_from: str = "", date_to: str = "", truck_id: int = None):
     sql, args = "SELECT * FROM fuel_movements WHERE 1=1", []
     if date_from:
         sql += " AND moved_at>=?"; args.append(date_from)
     if date_to:
         sql += " AND moved_at<?"; args.append(date_to + " 99")
-    if driver_id:
-        sql += " AND ((src_type='truck' AND src_id=?) OR (dst_type='truck' AND dst_id=?))"; args += [driver_id, driver_id]
+    if truck_id:
+        sql += " AND ((src_type='truck' AND src_id=?) OR (dst_type='truck' AND dst_id=?))"; args += [truck_id, truck_id]
     sql += " ORDER BY moved_at DESC, id DESC LIMIT 500"
     with get_db() as conn:
         names = _names(conn)
