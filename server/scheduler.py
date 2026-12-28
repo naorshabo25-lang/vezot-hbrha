@@ -231,8 +231,10 @@ def cleanup_old_orders():
         y -= 1
     cutoff = date(y, m, 1).isoformat()
     from order_links import remember_sites
+    from inventory import archive_deliveries
     with get_db() as conn:
         remember_sites(conn, cutoff)
+        archive_deliveries(conn, cutoff)  # האספקות נשמרות כסיכום כדי שמלאי המשאיות לא ישתנה
         deleted = conn.execute("DELETE FROM orders WHERE order_date < ?", (cutoff,)).rowcount
         conn.execute("DELETE FROM recurring_skips WHERE order_date < ?", (cutoff,))
     print(f"[Scheduler] ניקוי: נמחקו {deleted} הזמנות לפני {cutoff}")

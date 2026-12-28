@@ -18,6 +18,7 @@ from scheduler import start_scheduler, reschedule, reschedule_admin
 from personal_assistant import handle_personal_assistant_message
 import order_links
 import zones
+import inventory
 from quote_assistant import (
     cleanup_quote_pdf,
     handle_quote_message,
@@ -95,6 +96,8 @@ VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "secret")
 @app.on_event("startup")
 def startup():
     init_db()
+    with get_db() as conn:
+        inventory.init_tables(conn)
     with get_db() as conn:
         settings = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM settings").fetchall()}
     hour   = int(settings.get("daily_hour", 14))
@@ -431,6 +434,9 @@ async def receive_message(request: Request):
                 if _price_reply is not None:
                     send_whatsapp_message(phone, _price_reply)
                     return JSONResponse({"status": "ok"})
+                if _raw_text in ("מלאי", "מלאי משאיות"):
+                    send_whatsapp_message(phone, inventory.admin_summary())
+                    return JSONResponse({"status": "ok"})
 
             # ── אישור שליחה לנהגים ("אשר") ──────────────────────────────────
             if _raw_text in ("אשר", "אשר שליחה", "שלח לנהגים"):
@@ -492,6 +498,9 @@ async def receive_message(request: Request):
                                 send_whatsapp_message(_tp_a,
                                     "⚠️ לא הצלחתי לשלוח כפתורי ביצוע.\n"
                                     "שלח *סידור* לקבלת הכרטיסים מחדש 👇")
+                            if _f_a.get("driver_id"):
+                                _time.sleep(CARD_GAP_SECONDS)
+                                inventory.send_load_button(_tp_a, _f_a["driver_id"], "⛽ בסיום כל העמסה — עדכן כאן כמה הועמס ומאיפה 👇")
                             _sent_a += 1
                         # סמן שהסידור אושר לתאריך זה
                         with get_db() as conn:
@@ -585,6 +594,7 @@ async def receive_message(request: Request):
                             send_whatsapp_message(phone, _hdr + "\n".join(_ln2))
                             for _i2, _o2 in enumerate(_dorders, 1):
                                 _soc_drv(phone, _o2, _i2, len(_dorders))
+                            inventory.send_load_button(phone, _drv["id"], "⛽ בסיום כל העמסה — עדכן כאן כמה הועמס ומאיפה 👇")
                         return JSONResponse({"status": "ok"})
                     # שולח לא מנהל ולא נהג — התעלם
                     return JSONResponse({"status": "ok"})
@@ -718,6 +728,10 @@ async def receive_message(request: Request):
             ).fetchone()
 
         print(f"[Driver] drv_state={'נמצא step='+_drv_state['step'] if _drv_state else 'לא נמצא'}")
+
+        if msg_type == "text" and text.strip() in inventory.DRIVER_COMMANDS:
+            inventory.send_load_button(phone, drv["id"])
+            return JSONResponse({"status": "ok"})
 
         if _drv_state and _drv_state["step"] == "driver_awaiting_qty" and msg_type == "text":
             _pending_json = _drv_state["pending_order_json"] if "pending_order_json" in _drv_state.keys() else None
@@ -1466,6 +1480,7 @@ def delete_quote(qid: int):
 
 order_links.notify_new_order = _notify_admin_new_order
 app.include_router(order_links.router)
+app.include_router(inventory.router)
 
 # ── אזורי ירושלים ─────────────────────────────────────────────────────────────
 
@@ -3350,6 +3365,9 @@ def _send_schedule_to_drivers(by_driver: dict, target_date: str, admin_phone: st
                 send_whatsapp_message(card_phone,
                     "⚠️ לא הצלחתי לשלוח כפתורי ביצוע.\n"
                     "כדי לקבל את הכרטיסים — שלח *סידור* בהודעה ואני אשלח לך מחדש 👇")
+            if driver_orders[0].get("driver_id"):
+                _time.sleep(CARD_GAP_SECONDS)
+                inventory.send_load_button(card_phone, driver_orders[0]["driver_id"], "⛽ בסיום כל העמסה — עדכן כאן כמה הועמס ומאיפה 👇")
         if not send_schedule_copy(admin_phone, by_driver, target_date):
             send_whatsapp_message(admin_phone, "⚠️ לא הצלחתי לשלוח לך חלק מהעתקי ההזמנות של הנהגים.")
 

@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <title>עדכון העמסה — וזאת הברכה</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --red: #c62828; --red-dark: #8e0000; --border: #e0e0e0;
+      --text-1: #1a1a2e; --text-2: #4a5568; --text-3: #9aa5b1;
+      --bg: #f5f6fa; --green: #16a34a; --r: 10px;
+    }
+    html { font-size: 15px; }
+    body { font-family: 'Segoe UI', -apple-system, 'Helvetica Neue', Arial, sans-serif;
+           background: var(--bg); color: var(--text-1); min-height: 100vh; -webkit-font-smoothing: antialiased; }
+    .page { max-width: 560px; margin: 28px auto; padding: 0 16px; }
+    .brand { background: var(--red); border-radius: 16px 16px 0 0; padding: 18px 24px;
+             display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .brand img { height: 50px; max-width: 130px; object-fit: contain; border-radius: 6px; }
+    .brand h1 { color: #fff; font-size: 1.1rem; font-weight: 800; }
+    .brand p { color: rgba(255,255,255,.78); font-size: .8rem; margin-top: 3px; }
+    .card { background: #fff; border-radius: 0 0 16px 16px; padding: 22px 20px; box-shadow: 0 12px 40px rgba(0,0,0,.12); }
+    .section { font-size: .78rem; font-weight: 700; color: var(--text-3); margin: 22px 0 10px;
+               padding-right: 10px; border-right: 3px solid var(--red); }
+    .section:first-child { margin-top: 0; }
+    .stock { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+    .stock div { background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: var(--r); padding: 10px 12px; }
+    .stock div.neg { background: #fef2f2; border-color: #fecaca; }
+    .stock span { display: block; font-size: .75rem; color: var(--text-2); font-weight: 600; }
+    .stock b { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+    .chip { padding: 11px 16px; border-radius: 22px; border: 1.5px solid var(--border); background: #fafafa;
+            font-size: .95rem; font-weight: 700; color: var(--text-2); cursor: pointer; font-family: inherit; }
+    .chip.on { background: var(--red); border-color: var(--red); color: #fff; }
+    .chip:disabled { opacity: .4; }
+    .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .tabs .chip { border-radius: var(--r); padding: 13px; font-size: 1rem; }
+    .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+    .field label { font-size: .85rem; font-weight: 600; color: var(--text-2); }
+    input { width: 100%; padding: 13px 14px; border: 1.5px solid var(--border); border-radius: var(--r);
+            font-size: 1.15rem; font-family: inherit; color: var(--text-1); background: #fafafa; }
+    input:focus { outline: none; border-color: var(--red); background: #fff; box-shadow: 0 0 0 3px rgba(198,40,40,.12); }
+    .hint { font-size: .78rem; color: var(--text-3); }
+    .btn { width: 100%; margin-top: 16px; padding: 15px; border: 0; border-radius: var(--r); background: var(--red);
+           color: #fff; font-size: 1.05rem; font-weight: 800; font-family: inherit; cursor: pointer;
+           box-shadow: 0 4px 14px rgba(198,40,40,.35); }
+    .btn:disabled { opacity: .6; cursor: default; }
+    .error { display: none; margin-top: 12px; padding: 11px 14px; border-radius: var(--r);
+             background: #ffebee; color: var(--red-dark); font-size: .88rem; font-weight: 600; }
+    .ok { display: none; margin-top: 12px; padding: 11px 14px; border-radius: var(--r);
+          background: #dcfce7; color: #14532d; font-size: .92rem; font-weight: 700; }
+    .moves { display: flex; flex-direction: column; gap: 6px; }
+    .move { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px;
+            border: 1px solid var(--border); border-radius: var(--r); font-size: .88rem; }
+    .move small { display: block; color: var(--text-3); font-size: .8em; margin-top: 2px; }
+    .move b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .move .del { border: 0; background: #fef2f2; color: var(--red); border-radius: 6px; padding: 5px 9px;
+                 font-family: inherit; font-weight: 700; cursor: pointer; }
+    .day { font-size: .85rem; color: var(--text-2); margin-top: 8px; }
+    .msg { text-align: center; padding: 30px 10px; }
+    .msg .icon { font-size: 3rem; }
+    .msg h2 { margin-top: 10px; font-size: 1.3rem; }
+    .msg p { margin-top: 8px; color: var(--text-2); line-height: 1.6; }
+    @media (max-width: 480px) {
+      .page { margin: 0; padding: 0; }
+      .brand { border-radius: 0; }
+      .card { border-radius: 0; box-shadow: none; padding: 18px 16px; }
+    }
+  </style>
+</head>
+<body>
+<div class="page">
+  <div class="brand">
+    <div>
+      <h1>עדכון העמסה</h1>
+      <p id="driver"></p>
+    </div>
+    <img src="/order-form/logo.jpeg" alt="וזאת הברכה">
+  </div>
+
+  <div class="card">
+    <div id="message" class="msg"><p>טוען…</p></div>
+
+    <div id="main" style="display:none">
+      <p class="section">המלאי במשאית שלך עכשיו</p>
+      <div class="stock" id="stock"></div>
+
+      <form id="form" novalidate>
+        <p class="section">דיווח חדש</p>
+        <div class="tabs" id="action"></div>
+
+        <div class="field" style="margin-top:14px">
+          <label id="place-label">מאיפה העמסת?</label>
+          <div class="chips" id="places"></div>
+        </div>
+        <div class="field" id="product-field">
+          <label>מוצר</label>
+          <div class="chips" id="products"></div>
+        </div>
+        <div class="field">
+          <label for="quantity">כמות (ליטר)</label>
+          <input id="quantity" inputmode="numeric" maxlength="7" placeholder="למשל 5000">
+        </div>
+        <div class="field">
+          <label for="note">הערה / מס׳ תעודה (לא חובה)</label>
+          <input id="note" maxlength="150" style="font-size:1rem">
+        </div>
+        <button class="btn" id="submit" type="submit">שמור</button>
+        <div class="ok" id="ok" role="status"></div>
+        <div class="error" id="error" role="alert"></div>
+      </form>
+
+      <p class="section">הדיווחים שלך היום</p>
+      <div class="moves" id="moves"></div>
+      <div class="day" id="day"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const base = location.pathname.replace(/\/$/, '');
+  const $ = id => document.getElementById(id);
+  const num = n => Math.round(n).toLocaleString('he-IL');
+  const pick = { action: 'load', place: '', product: '' };
+  let info = null;
+
+  function showMessage(icon, title, text) {
+    $('main').style.display = 'none';
+    const box = $('message');
+    box.replaceChildren();
+    box.style.display = 'block';
+    [['div', icon, 'icon'], ['h2', title], ['p', text]].forEach(([tag, value, cls]) => {
+      const el = document.createElement(tag);
+      el.textContent = value;
+      if (cls) el.className = cls;
+      box.append(el);
+    });
+  }
+
+  function chipRow(box, options, current, onPick) {
+    box.replaceChildren();
+    options.forEach(([value, text]) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'chip' + (value === current ? ' on' : ''); b.textContent = text;
+      b.onclick = () => onPick(value);
+      box.append(b);
+    });
+  }
+
+  // מיכל מגרש מחזיק מוצר אחד — כשבוחרים מיכל, המוצר נקבע לפיו
+  function tankOf(place) {
+    return place.startsWith('tank:') ? info.tanks.find(t => 'tank:' + t.id === place) : null;
+  }
+
+  function render() {
+    chipRow($('action'), [['load', '⬇️ העמסה למשאית'], ['unload', '⬆️ פריקה למיכל']], pick.action, v => {
+      pick.action = v; pick.place = ''; render();
+    });
+    const tanks = info.tanks.map(t => ['tank:' + t.id, `🛢️ ${t.name} (${t.product})`]);
+    let places = tanks;
+    if (pick.action === 'load') {
+      places = [...tanks, ['terminal', '🏭 מסוף / חברת דלק'], ...info.drivers.map(d => ['truck:' + d.id, `🚛 משאית ${d.name}`])];
+      $('place-label').textContent = 'מאיפה העמסת?';
+    } else {
+      $('place-label').textContent = 'לאיזה מיכל פרקת?';
+    }
+    if (!places.length) places = [];
+    chipRow($('places'), places, pick.place, v => { pick.place = v; render(); });
+    if (pick.action === 'unload' && !tanks.length) {
+      $('places').innerHTML = '<span class="hint">לא הוגדרו מיכלי מגרש במערכת</span>';
+    }
+    const tank = tankOf(pick.place);
+    if (tank) pick.product = tank.product;
+    $('product-field').style.display = tank ? 'none' : '';
+    chipRow($('products'), info.products.map(p => [p, p]), pick.product, v => { pick.product = v; render(); });
+  }
+
+  function renderStatus() {
+    const stock = $('stock');
+    stock.replaceChildren();
+    const shown = info.products.filter(p => Math.round(info.stock[p]) || p === 'סולר תחבורה');
+    shown.forEach(p => {
+      const d = document.createElement('div');
+      if (info.stock[p] < 0) d.className = 'neg';
+      d.innerHTML = '<span></span><b></b>';
+      d.querySelector('span').textContent = p;
+      d.querySelector('b').textContent = `${num(info.stock[p])} ל'`;
+      stock.append(d);
+    });
+    const moves = $('moves');
+    moves.replaceChildren();
+    if (!info.today.length) moves.innerHTML = '<span class="hint">עוד אין דיווחים היום</span>';
+    info.today.forEach(m => {
+      const row = document.createElement('div');
+      row.className = 'move';
+      const left = document.createElement('div');
+      const title = document.createElement('div');
+      const loadedHere = m.dst_type === 'truck' && m.dst_id === info.driver_id;
+      title.textContent = m.kind === 'ספירה' ? 'תיקון לפי ספירה במשרד'
+        : loadedHere ? `העמסה מ${m.src_label}` : `${m.kind === 'העמסה' ? 'העברה' : m.kind} ל${m.dst_label}`;
+      const small = document.createElement('small');
+      small.textContent = `${m.moved_at.slice(11, 16)} · ${m.product}${m.note ? ' · ' + m.note : ''}`;
+      left.append(title, small);
+      const qty = document.createElement('b');
+      qty.textContent = `${loadedHere ? '+' : '−'}${num(m.quantity)}`;
+      qty.style.color = loadedHere ? '#15803d' : '#b91c1c';
+      row.append(left, qty);
+      if (m.can_delete) {
+        const del = document.createElement('button');
+        del.className = 'del'; del.textContent = 'מחק';
+        del.onclick = async () => {
+          if (!confirm('למחוק את הדיווח?')) return;
+          const r = await fetch(`${base}/${m.id}`, { method: 'DELETE' });
+          if (r.ok) load(); else alert('לא ניתן למחוק');
+        };
+        row.append(del);
+      }
+      moves.append(row);
+    });
+    const deliv = Object.values(info.delivered_today).reduce((a, b) => a + b, 0);
+    $('day').textContent = deliv ? `סופק ללקוחות היום: ${num(deliv)} ל'` : '';
+  }
+
+  async function load() {
+    const r = await fetch(`${base}/info`);
+    info = await r.json();
+    if (info.status !== 'ok') return showMessage('⚠️', 'הקישור אינו תקף', 'נא לפנות למשרד.');
+    $('driver').textContent = info.name;
+    $('message').style.display = 'none';
+    $('main').style.display = '';
+    render();
+    renderStatus();
+  }
+  load().catch(() => showMessage('⚠️', 'שגיאה בטעינה', 'נא לנסות שוב.'));
+
+  $('form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const err = $('error'), ok = $('ok');
+    const fail = msg => { err.textContent = msg; err.style.display = 'block'; ok.style.display = 'none'; };
+    err.style.display = 'none';
+    const quantity = $('quantity').value.replace(/,/g, '').trim();
+    if (!pick.place) return fail(pick.action === 'load' ? 'נא לבחור מאיפה העמסת' : 'נא לבחור מיכל');
+    if (!pick.product) return fail('נא לבחור מוצר');
+    if (!(Number(quantity) > 0)) return fail('נא להזין כמות בליטרים');
+    const body = { action: pick.action, product: pick.product, quantity, note: $('note').value.trim() };
+    body[pick.action === 'load' ? 'source' : 'target'] = pick.place;
+    $('submit').disabled = true;
+    try {
+      const r = await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const res = await r.json().catch(() => ({}));
+      if (!r.ok) return fail(typeof res.detail === 'string' ? res.detail : 'שגיאה בשמירה, נסה שוב');
+      ok.textContent = `✅ נשמר: ${pick.action === 'load' ? 'העמסה' : 'פריקה'} ${num(res.quantity)} ל' ${res.product}. אפשר לדווח העמסה נוספת.`;
+      ok.style.display = 'block';
+      $('quantity').value = ''; $('note').value = '';
+      pick.place = '';
+      await load();
+    } catch {
+      fail('שגיאת תקשורת, נסה שוב');
+    } finally {
+      $('submit').disabled = false;
+    }
+  });
+</script>
+</body>
+</html>

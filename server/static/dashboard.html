@@ -414,6 +414,9 @@
     <button class="nav-item" onclick="showSection('drivers', this)">
       <span class="nav-icon">&#9654;</span> נהגים
     </button>
+    <button class="nav-item" onclick="showSection('inventory', this)">
+      <span class="nav-icon">&#9981;</span> מלאי
+    </button>
     <button class="nav-item" onclick="showSection('tasks', this)">
       <span class="nav-icon">&#10003;</span> משימות
     </button>
@@ -820,6 +823,68 @@
           <thead><tr><th>שם</th><th>מייל</th><th>אזור</th><th></th></tr></thead>
           <tbody id="email-customers-body"></tbody>
         </table>
+      </div>
+    </div>
+
+    <!-- ── מלאי: משאיות ומיכלי מגרש ── -->
+    <div id="inventory" class="section">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn btn-primary btn-sm" onclick="invOpenMovement('receipt')">📥 קליטה מספק למיכל</button>
+          <button class="btn btn-sm" style="background:#f1f5f9;color:#374151;border:1px solid #e2e8f0" onclick="invOpenMovement('manual')">＋ תנועה ידנית</button>
+          <button class="btn btn-sm" style="background:#f1f5f9;color:#374151;border:1px solid #e2e8f0" onclick="invOpenCount()">📏 ספירת מלאי</button>
+          <button class="btn btn-sm" style="background:#f1f5f9;color:#374151;border:1px solid #e2e8f0" onclick="loadInventory()">↺ רענן</button>
+        </div>
+        <span id="inv-start" style="font-size:0.74em;color:#94a3b8"></span>
+      </div>
+
+      <div class="card"><h2>🚛 מלאי במשאיות — עכשיו</h2><div id="inv-trucks" style="overflow-x:auto"></div></div>
+
+      <div class="card">
+        <h2>🛢️ מיכלי מגרש</h2>
+        <div id="inv-tanks"></div>
+        <details style="margin-top:10px">
+          <summary style="cursor:pointer;font-size:0.78em;font-weight:700;color:#64748b">＋ הוספת מיכל</summary>
+          <div class="form-row" style="margin-top:8px">
+            <input id="inv-tank-name" placeholder="שם המיכל (למשל: מיכל 1)" />
+            <select id="inv-tank-product"></select>
+            <input id="inv-tank-cap" type="number" min="0" placeholder="נפח (ליטר)" />
+            <button class="btn btn-primary btn-sm" onclick="invAddTank()">הוסף</button>
+          </div>
+        </details>
+      </div>
+
+      <div class="card">
+        <h2>⚖️ התאמה: העמסות מול אספקות</h2>
+        <div class="form-row" style="align-items:center">
+          <label style="font-size:0.78em;color:#64748b">מתאריך</label><input type="date" id="inv-from" style="max-width:170px" onchange="loadReconcile()" />
+          <label style="font-size:0.78em;color:#64748b">עד</label><input type="date" id="inv-to" style="max-width:170px" onchange="loadReconcile()" />
+        </div>
+        <div style="font-size:0.74em;color:#64748b;margin-bottom:8px;line-height:1.6">
+          לכל משאית: מלאי פתיחה + העמסות − אספקות ללקוחות − פריקות/העברות = מה שאמור להישאר.
+          <b>ספירת מלאי</b> (מדידה בפועל) מראה את הפער: <span style="color:#b91c1c;font-weight:700">חוסר</span> = סולר שלא נמצא.
+        </div>
+        <div id="inv-reconcile" style="overflow-x:auto"></div>
+      </div>
+
+      <div class="card">
+        <h2>📜 תנועות</h2>
+        <div class="form-row" style="align-items:center">
+          <select id="inv-mov-driver" style="max-width:200px" onchange="loadMovements()"><option value="">כל המשאיות והמיכלים</option></select>
+        </div>
+        <div id="inv-movements" style="overflow-x:auto;max-height:480px;overflow-y:auto"></div>
+      </div>
+
+      <div id="inv-modal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:1000;align-items:center;justify-content:center;padding:16px" onclick="if(event.target===this)invCloseModal()">
+        <div style="background:#fff;border-radius:14px;max-width:440px;width:100%;padding:18px;box-shadow:0 20px 50px rgba(0,0,0,.25)">
+          <div id="inv-modal-title" style="font-weight:800;margin-bottom:12px;color:#1e293b"></div>
+          <div id="inv-modal-body"></div>
+          <div id="inv-modal-err" style="display:none;color:#b91c1c;font-size:0.82em;font-weight:600;margin-top:6px"></div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+            <button class="btn btn-sm" style="background:#f1f5f9;color:#374151" onclick="invCloseModal()">ביטול</button>
+            <button class="btn btn-primary btn-sm" id="inv-modal-save">שמור</button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -1282,7 +1347,7 @@ function waBtn(phone) {
 const SECTION_TITLES = {
   home: 'דף הבית', orders: 'הזמנות', customers: 'לקוחות',
   potential: 'מאגר לקוחות פוטנציאלים',
-  drivers: 'נהגים', tasks: 'משימות', emails: 'מיילים', settings: 'הגדרות', fleet: 'ניהול צי מכליות'
+  drivers: 'נהגים', inventory: 'מלאי', tasks: 'משימות', emails: 'מיילים', settings: 'הגדרות', fleet: 'ניהול צי מכליות'
 };
 
 function showSection(id, btn) {
@@ -1296,9 +1361,265 @@ function showSection(id, btn) {
   if (id === 'potential') loadPotentialCustomers();
   if (id === 'drivers') loadDrivers();
   if (id === 'tasks') loadTasks();
+  if (id === 'inventory') loadInventory();
   if (id === 'emails') loadEmailSection();
   if (id === 'settings') loadSettings();
   if (id === 'fleet') loadFleet();
+}
+
+// ── מלאי ──────────────────────────────────────────────
+let _inv = null;
+const invEsc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const invNum = n => Math.round(n || 0).toLocaleString('he-IL');
+const invQtyCell = n => `<span style="font-variant-numeric:tabular-nums;font-weight:700;color:${Math.round(n) < 0 ? '#b91c1c' : '#1e293b'}">${invNum(n)}</span>`;
+const invDate = s => s ? `${+s.slice(8, 10)}/${+s.slice(5, 7)}${s.length > 10 ? ' ' + s.slice(11, 16) : ''}` : '—';
+
+async function loadInventory() {
+  const from = document.getElementById('inv-from'), to = document.getElementById('inv-to');
+  if (!from.value) { from.value = localISODate(0).slice(0, 8) + '01'; to.value = localISODate(0); }
+  const r = await fetch('/api/inventory');
+  _inv = await r.json();
+  document.getElementById('inv-start').textContent = `אספקות נספרות מ-${invDate(_inv.start)} · כדאי להתחיל בספירת מלאי לכל משאית ומיכל`;
+  const sel = document.getElementById('inv-tank-product');
+  if (!sel.options.length) sel.innerHTML = _inv.products.map(p => `<option>${invEsc(p)}</option>`).join('');
+  const movSel = document.getElementById('inv-mov-driver');
+  const cur = movSel.value;
+  movSel.innerHTML = '<option value="">כל המשאיות והמיכלים</option>' +
+    _inv.trucks.map(t => `<option value="${t.driver_id}">${invEsc(t.name)}</option>`).join('');
+  movSel.value = cur;
+  renderInvTrucks(); renderInvTanks();
+  loadReconcile(); loadMovements();
+}
+
+function invProductsInUse() {
+  // מוצרים שיש בהם תנועה כלשהי — כדי לא להציג עמודות ריקות
+  const used = new Set(['סולר תחבורה']);
+  _inv.trucks.forEach(t => _inv.products.forEach(p => {
+    if (Math.round(t.stock[p]) || t.loaded_today[p] || t.delivered_today[p]) used.add(p);
+  }));
+  return _inv.products.filter(p => used.has(p));
+}
+
+function renderInvTrucks() {
+  const prods = invProductsInUse();
+  const rows = _inv.trucks.map(t => {
+    const loaded = Object.values(t.loaded_today).reduce((a, b) => a + b, 0);
+    const deliv = Object.values(t.delivered_today).reduce((a, b) => a + b, 0);
+    const over = t.volume && Object.values(t.stock).reduce((a, b) => a + b, 0) > t.volume * 1.02;
+    return `<tr>
+      <td><strong>${invEsc(t.name)}</strong>${t.truck_number ? `<div style="font-size:0.78em;color:#94a3b8">${invEsc(t.truck_number)}</div>` : ''}</td>
+      ${prods.map(p => `<td>${invQtyCell(t.stock[p])}</td>`).join('')}
+      <td style="font-size:0.85em">⬇️ ${invNum(loaded)} · ⛽ ${invNum(deliv)}${over ? '<div style="color:#b45309;font-size:0.85em">⚠️ מעל נפח המכלית</div>' : ''}</td>
+      <td style="font-size:0.82em;color:#64748b">${invDate(t.last_count)}</td>
+      <td style="white-space:nowrap">
+        <button class="btn btn-sm" style="background:#f1f5f9;color:#374151" onclick="invOpenCount('truck:${t.driver_id}')">📏 ספירה</button>
+        <button class="btn btn-sm" style="background:#f1f5f9;color:#374151" onclick="invCopyLink(${t.driver_id})">🔗 קישור</button>
+        <button class="btn btn-sm" style="background:#dcfce7;color:#166534" onclick="invSendLink(${t.driver_id}, this)">📲 שלח לנהג</button>
+      </td></tr>`;
+  }).join('');
+  document.getElementById('inv-trucks').innerHTML = `<table>
+    <thead><tr><th>נהג</th>${prods.map(p => `<th>${invEsc(p)} (ל')</th>`).join('')}<th>היום: הועמס · סופק</th><th>ספירה אחרונה</th><th></th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="9" style="color:#94a3b8">אין נהגים</td></tr>'}</tbody></table>`;
+}
+
+function renderInvTanks() {
+  const box = document.getElementById('inv-tanks');
+  if (!_inv.tanks.length) {
+    box.innerHTML = '<div style="color:#94a3b8;font-size:0.85em">עוד לא הוגדרו מיכלי מגרש — הוסף מיכל למטה</div>';
+    return;
+  }
+  box.innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px">${_inv.tanks.map(t => {
+    const pct = t.capacity ? Math.max(0, Math.min(100, t.balance / t.capacity * 100)) : 0;
+    const neg = Math.round(t.balance) < 0;
+    return `<div style="border:1px solid #e2e8f0;border-radius:12px;padding:12px;background:#f8fafc">
+      <div style="display:flex;justify-content:space-between;gap:6px"><b style="color:#1e293b">${invEsc(t.name)}</b>
+        <span style="font-size:0.75em;color:#64748b">${invEsc(t.product)}</span></div>
+      <div style="font-size:1.5em;font-weight:800;font-variant-numeric:tabular-nums;color:${neg ? '#b91c1c' : '#0f766e'}">${invNum(t.balance)} ל'</div>
+      ${t.capacity ? `<div style="height:7px;background:#e2e8f0;border-radius:4px;overflow:hidden"><div style="height:100%;width:${pct}%;background:#14b8a6"></div></div>
+        <div style="font-size:0.72em;color:#94a3b8;margin-top:3px">מתוך ${invNum(t.capacity)} ל' · ${Math.round(pct)}%</div>` : ''}
+      <div style="font-size:0.72em;color:#94a3b8;margin-top:3px">ספירה אחרונה: ${invDate(t.last_count)}</div>
+      <div style="display:flex;gap:5px;margin-top:8px;flex-wrap:wrap">
+        <button class="btn btn-sm btn-primary" onclick="invOpenMovement('receipt', 'tank:${t.id}')">📥 קליטה</button>
+        <button class="btn btn-sm" style="background:#fff;color:#374151;border:1px solid #e2e8f0" onclick="invOpenCount('tank:${t.id}')">📏 ספירה</button>
+        <button class="btn btn-sm" style="background:#fff;color:#374151;border:1px solid #e2e8f0" onclick="invEditTank(${t.id})">✏️</button>
+        <button class="btn-danger" onclick="invDeleteTank(${t.id})">✕</button>
+      </div></div>`;
+  }).join('')}</div>`;
+}
+
+async function loadReconcile() {
+  const from = document.getElementById('inv-from').value, to = document.getElementById('inv-to').value;
+  const box = document.getElementById('inv-reconcile');
+  if (!from || !to) return;
+  const r = await fetch(`/api/inventory/reconcile?date_from=${from}&date_to=${to}`);
+  const data = await r.json();
+  if (!r.ok) { box.innerHTML = `<div style="color:#b91c1c">${invEsc(data.detail || 'שגיאה')}</div>`; return; }
+  if (!data.length) { box.innerHTML = '<div style="color:#94a3b8;font-size:0.85em">אין תנועות בטווח הזה</div>'; return; }
+  const rows = [];
+  data.forEach((d, i) => Object.entries(d.totals).forEach(([p, t]) => {
+    const flag = t.shortage >= 1
+      ? `<span style="background:#fee2e2;color:#b91c1c;font-weight:800;padding:2px 8px;border-radius:6px">חוסר ${invNum(t.shortage)} ל'</span>`
+      : (t.surplus >= 1 ? `<span style="background:#fef3c7;color:#92400e;font-weight:700;padding:2px 8px;border-radius:6px">עודף ${invNum(t.surplus)} ל'</span>` : '<span style="color:#15803d">✓</span>');
+    rows.push(`<tr style="cursor:pointer" onclick="invToggleDays(${i}, '${invEsc(p)}')">
+      <td><strong>${invEsc(d.name)}</strong> <span style="color:#94a3b8;font-size:0.8em">▾</span></td><td>${invEsc(p)}</td>
+      <td>${invQtyCell(t.loaded)}</td><td>${invQtyCell(t.delivered)}<div style="font-size:0.72em;color:#94a3b8">${t.orders} הזמנות</div></td>
+      <td>${invQtyCell(t.out)}</td><td>${flag}${t.no_qty ? `<div style="font-size:0.72em;color:#b45309">⚠️ ${t.no_qty} נסגרו בלי כמות</div>` : ''}</td>
+      <td>${invQtyCell(t.closing)}</td></tr>
+      <tr id="inv-days-${i}-${invEsc(p)}" style="display:none"><td colspan="7" style="background:#f8fafc;padding:6px 10px">
+        <table style="font-size:0.92em"><thead><tr><th>יום</th><th>פתיחה</th><th>+ הועמס</th><th>− סופק</th><th>− פריקה/העברה</th><th>= צפוי</th><th>ספירה</th><th>סגירה</th></tr></thead><tbody>
+        ${d.days.filter(x => x.product === p).map(x => `<tr><td>${invDate(x.date)}</td><td>${invNum(x.opening)}</td><td>${invNum(x.loaded)}</td>
+          <td>${invNum(x.delivered)}${x.no_qty ? ' ⚠️' : ''}</td><td>${invNum(x.out)}</td><td><b>${invNum(x.expected)}</b></td>
+          <td>${Math.round(x.count_diff) ? `<b style="color:${x.count_diff < 0 ? '#b91c1c' : '#92400e'}">${x.count_diff < 0 ? 'חוסר ' : 'עודף '}${invNum(Math.abs(x.count_diff))}</b>` : '—'}</td>
+          <td>${invQtyCell(x.closing)}</td></tr>`).join('')}
+        </tbody></table></td></tr>`);
+  }));
+  box.innerHTML = `<table><thead><tr><th>נהג</th><th>מוצר</th><th>הועמס</th><th>סופק ללקוחות</th><th>פריקות/העברות</th><th>ספירה</th><th>מלאי בסוף</th></tr></thead>
+    <tbody>${rows.join('')}</tbody></table>`;
+}
+
+function invToggleDays(i, p) {
+  const el = document.getElementById(`inv-days-${i}-${p}`);
+  if (el) el.style.display = el.style.display === 'none' ? '' : 'none';
+}
+
+async function loadMovements() {
+  const driver = document.getElementById('inv-mov-driver').value;
+  const r = await fetch(`/api/inventory/movements?date_from=${localISODate(-30)}${driver ? '&driver_id=' + driver : ''}`);
+  const list = await r.json();
+  const color = { 'העמסה': '#1d4ed8', 'פריקה למיכל': '#7c3aed', 'קליטה למיכל': '#0f766e', 'ספירה': '#b45309', 'אספקות': '#64748b', 'העברה': '#475569' };
+  document.getElementById('inv-movements').innerHTML = list.length ? `<table>
+    <thead><tr><th>מתי</th><th>סוג</th><th>מוצר</th><th>כמות</th><th>מ ← אל</th><th>דווח ע״י</th><th>הערה</th><th></th></tr></thead><tbody>
+    ${list.map(m => `<tr><td style="white-space:nowrap">${invDate(m.moved_at)}</td>
+      <td><b style="color:${color[m.kind] || '#334155'}">${invEsc(m.kind)}</b></td><td>${invEsc(m.product)}</td>
+      <td style="font-variant-numeric:tabular-nums;font-weight:700">${invNum(m.quantity)}</td>
+      <td style="font-size:0.88em">${invEsc(m.src_label)} ← ${invEsc(m.dst_label)}</td>
+      <td style="font-size:0.85em">${invEsc(m.reported_by)}</td><td style="font-size:0.82em;color:#64748b">${invEsc(m.note)}</td>
+      <td><button class="btn-danger" onclick="invDeleteMovement(${m.id})">✕</button></td></tr>`).join('')}
+    </tbody></table>` : '<div style="color:#94a3b8;font-size:0.85em">אין תנועות ב-30 הימים האחרונים</div>';
+}
+
+function invPlaceOptions(kinds, selected) {
+  const opts = [];
+  if (kinds.includes('tank')) _inv.tanks.forEach(t => opts.push([`tank:${t.id}`, `🛢️ ${t.name} (${t.product})`]));
+  if (kinds.includes('truck')) _inv.trucks.forEach(t => opts.push([`truck:${t.driver_id}`, `🚛 ${t.name}`]));
+  if (kinds.includes('terminal')) opts.push(['terminal', '🏭 מסוף']);
+  if (kinds.includes('supplier')) opts.push(['supplier', '🚚 ספק']);
+  return opts.map(([v, l]) => `<option value="${v}" ${v === selected ? 'selected' : ''}>${invEsc(l)}</option>`).join('');
+}
+
+function invProductSelect() {
+  return `<select id="inv-f-product">${_inv.products.map(p => `<option>${invEsc(p)}</option>`).join('')}</select>`;
+}
+
+function invOpenModal(title, body, onSave) {
+  document.getElementById('inv-modal-title').textContent = title;
+  document.getElementById('inv-modal-body').innerHTML = body;
+  document.getElementById('inv-modal-err').style.display = 'none';
+  document.getElementById('inv-modal-save').onclick = async () => {
+    const err = document.getElementById('inv-modal-err');
+    try {
+      const msg = await onSave();
+      if (msg) { err.textContent = msg; err.style.display = 'block'; return; }
+      invCloseModal(); loadInventory();
+    } catch (e) { err.textContent = 'שגיאת תקשורת'; err.style.display = 'block'; }
+  };
+  document.getElementById('inv-modal').style.display = 'flex';
+}
+function invCloseModal() { document.getElementById('inv-modal').style.display = 'none'; }
+
+async function invPost(url, body) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const res = await r.json().catch(() => ({}));
+  return r.ok ? { ok: true, res } : { ok: false, msg: typeof res.detail === 'string' ? res.detail : 'שגיאה בשמירה' };
+}
+
+const invField = (label, html) => `<div style="margin-bottom:9px"><div style="font-size:0.76em;font-weight:700;color:#64748b;margin-bottom:4px">${label}</div>${html}</div>`;
+const invInputStyle = 'width:100%;padding:8px 10px;border:1px solid #e2e8f0;border-radius:8px;font-family:inherit;font-size:0.9em';
+
+function invOpenMovement(mode, target = '') {
+  if (!_inv) return;
+  const receipt = mode === 'receipt';
+  if (receipt && !_inv.tanks.length) { alert('קודם צריך להוסיף מיכל מגרש'); return; }
+  const now = new Date(); now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+  const body =
+    invField('מאיפה', `<select id="inv-f-src" style="${invInputStyle}">${receipt ? invPlaceOptions(['supplier', 'terminal']) : invPlaceOptions(['tank', 'truck', 'terminal', 'supplier'])}</select>`) +
+    invField('לאן', `<select id="inv-f-dst" style="${invInputStyle}">${receipt ? invPlaceOptions(['tank'], target) : invPlaceOptions(['truck', 'tank'], target)}</select>`) +
+    invField('מוצר <span style="font-weight:400">(במיכל — לפי המיכל)</span>', invProductSelect().replace('<select', `<select style="${invInputStyle}"`)) +
+    invField('כמות (ליטר)', `<input id="inv-f-qty" inputmode="numeric" style="${invInputStyle}">`) +
+    invField('מתי', `<input id="inv-f-at" type="datetime-local" value="${now.toISOString().slice(0, 16)}" style="${invInputStyle}">`) +
+    invField('הערה / מס׳ תעודה', `<input id="inv-f-note" style="${invInputStyle}">`);
+  invOpenModal(receipt ? '📥 קליטה מספק למיכל מגרש' : '＋ תנועה ידנית', body, async () => {
+    const v = id => document.getElementById(id).value;
+    const r = await invPost('/api/inventory/movements', { source: v('inv-f-src'), target: v('inv-f-dst'), product: v('inv-f-product'),
+      quantity: v('inv-f-qty'), moved_at: v('inv-f-at'), note: v('inv-f-note') });
+    return r.ok ? '' : r.msg;
+  });
+}
+
+function invOpenCount(target = '') {
+  if (!_inv) return;
+  const body =
+    invField('מה נספר', `<select id="inv-f-target" style="${invInputStyle}">${invPlaceOptions(['truck', 'tank'], target)}</select>`) +
+    invField('מוצר <span style="font-weight:400">(במיכל — לפי המיכל)</span>', invProductSelect().replace('<select', `<select style="${invInputStyle}"`)) +
+    invField('כמה יש בפועל (ליטר)', `<input id="inv-f-measured" inputmode="numeric" style="${invInputStyle}">`) +
+    invField('הערה', `<input id="inv-f-note" style="${invInputStyle}">`) +
+    '<div style="font-size:0.74em;color:#64748b">המערכת תרשום את ההפרש בין הכמות שנמדדה למה שהיה צריך להיות — חוסר או עודף.</div>';
+  invOpenModal('📏 ספירת מלאי', body, async () => {
+    const v = id => document.getElementById(id).value;
+    if (v('inv-f-measured').trim() === '') return 'נא להזין את הכמות שנמדדה';
+    const r = await invPost('/api/inventory/count', { target: v('inv-f-target'), product: v('inv-f-product'), measured: v('inv-f-measured'), note: v('inv-f-note') });
+    if (!r.ok) return r.msg;
+    const d = r.res.delta;
+    alert(Math.round(d) === 0 ? '✓ הספירה תואמת למערכת'
+      : `${d < 0 ? '🔴 חוסר' : '🟡 עודף'} של ${invNum(Math.abs(d))} ל' (במערכת היה ${invNum(r.res.before)}, נמדד ${invNum(r.res.measured)})`);
+    return '';
+  });
+}
+
+async function invAddTank() {
+  const name = document.getElementById('inv-tank-name').value.trim();
+  const r = await invPost('/api/yard-tanks', { name, product: document.getElementById('inv-tank-product').value,
+    capacity: document.getElementById('inv-tank-cap').value });
+  if (!r.ok) return alert(r.msg);
+  document.getElementById('inv-tank-name').value = ''; document.getElementById('inv-tank-cap').value = '';
+  loadInventory();
+}
+
+function invEditTank(id) {
+  const t = _inv.tanks.find(x => x.id === id);
+  invOpenModal('✏️ עריכת מיכל',
+    invField('שם', `<input id="inv-f-name" value="${invEsc(t.name)}" style="${invInputStyle}">`) +
+    invField('נפח (ליטר)', `<input id="inv-f-cap" inputmode="numeric" value="${t.capacity || ''}" style="${invInputStyle}">`), async () => {
+      const r = await fetch(`/api/yard-tanks/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: document.getElementById('inv-f-name').value, capacity: document.getElementById('inv-f-cap').value }) });
+      return r.ok ? '' : 'שגיאה בשמירה';
+    });
+}
+
+async function invDeleteTank(id) {
+  if (!confirm('להסיר את המיכל? התנועות שלו יישארו בהיסטוריה.')) return;
+  await fetch(`/api/yard-tanks/${id}`, { method: 'DELETE' });
+  loadInventory();
+}
+
+async function invDeleteMovement(id) {
+  if (!confirm('למחוק את התנועה? המלאי יחושב מחדש.')) return;
+  await fetch(`/api/inventory/movements/${id}`, { method: 'DELETE' });
+  loadInventory();
+}
+
+async function invCopyLink(driverId) {
+  const r = await fetch(`/api/drivers/${driverId}/load-link`);
+  const d = await r.json();
+  try { await navigator.clipboard.writeText(d.text); alert('הקישור הועתק:\n' + d.url); }
+  catch { prompt('העתק את הקישור:', d.url); }
+}
+
+async function invSendLink(driverId, btn) {
+  btn.disabled = true;
+  const r = await invPost(`/api/drivers/${driverId}/load-link/send`, {});
+  btn.disabled = false;
+  alert(r.ok && r.res.ok ? '✅ הקישור נשלח לנהג בוואטסאפ' : '⚠️ השליחה נכשלה' + (r.msg ? ': ' + r.msg : ' — ייתכן שהנהג לא כתב לבוט ב-24 השעות האחרונות. אפשר להעתיק את הקישור ולשלוח ידנית.'));
 }
 
 function showSectionByName(id) {
