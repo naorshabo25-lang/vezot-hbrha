@@ -268,17 +268,23 @@ def start_scheduler(hour: int = 14, minute: int = 0,
         CronTrigger(hour=end_of_day_hour, minute=end_of_day_minute, timezone="Asia/Jerusalem"),
         id="end_of_day", replace_existing=True,
     )
-    # נדנוד לנהגים על הזמנות היום שלא נסגרו או בלי כמות (א׳–ו׳):
-    # 15:00 תזכורת עם הכרטיסים, ומ-16:00 עד 19:50 הודעה קצרה כל 10 דקות. נעצר כשהכול סגור.
+    # נדנוד לנהגים על הזמנות היום שלא נסגרו או בלי כמות. נשלח רק לנהג שיש לו הזמנות באותו יום.
+    # א׳–ה׳: 15:00 תזכורת עם הכרטיסים, ומ-16:00 עד 19:50 הודעה קצרה כל 10 דקות. נעצר כשהכול סגור.
+    # שישי: תזכורת אחת בלבד ב-12:30, עם הכרטיסים.
     scheduler.add_job(
         send_midday_reminders,
-        CronTrigger(day_of_week="sun,mon,tue,wed,thu,fri", hour=15, minute=0, timezone="Asia/Jerusalem"),
+        CronTrigger(day_of_week="sun,mon,tue,wed,thu", hour=15, minute=0, timezone="Asia/Jerusalem"),
         id="driver_nag_first", replace_existing=True, max_instances=1, coalesce=True,
     )
     scheduler.add_job(
         send_midday_reminders, kwargs={"resend_cards": False},
-        trigger=CronTrigger(day_of_week="sun,mon,tue,wed,thu,fri", hour="16-19", minute="*/10", timezone="Asia/Jerusalem"),
+        trigger=CronTrigger(day_of_week="sun,mon,tue,wed,thu", hour="16-19", minute="*/10", timezone="Asia/Jerusalem"),
         id="driver_nag", replace_existing=True, max_instances=1, coalesce=True,
+    )
+    scheduler.add_job(
+        send_midday_reminders,
+        CronTrigger(day_of_week="fri", hour=12, minute=30, timezone="Asia/Jerusalem"),
+        id="driver_nag_friday", replace_existing=True, max_instances=1, coalesce=True,
     )
     scheduler.add_job(
         cleanup_old_orders,
@@ -301,7 +307,7 @@ def start_scheduler(hour: int = 14, minute: int = 0,
     print(f"[Scheduler] יצירת הזמנות קבועות: 00:10")
     print("[Scheduler] *** סידור למנהל: ידני בלבד (כפתור בדשבורד) ***")
     print(f"[Scheduler] סגירת יום (ביצוע לא מדווח): {end_of_day_hour:02d}:{end_of_day_minute:02d}")
-    print("[Scheduler] נדנוד לנהגים: 15:00, ואז כל 10 דקות 16:00–19:50 (א׳–ו׳)")
+    print("[Scheduler] נדנוד לנהגים: א׳–ה׳ 15:00 ואז כל 10 דקות 16:00–19:50; שישי 12:30")
 
 
 def reschedule(hour: int, minute: int):
