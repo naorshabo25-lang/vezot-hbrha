@@ -425,6 +425,10 @@ def driver_load_info(token: str):
         all_trucks = _trucks(conn)
         mine = next(t for t in all_trucks if t["id"] == tid)
         others = [{"id": t["id"], "name": truck_label(t)} for t in all_trucks if t["id"] != tid]
+        # נהגים בלי משאית משויכת — מוצגים בקישור כלא זמינים, כדי שיהיה ברור למה אי אפשר לבחור אותם
+        assigned = _driver_trucks(conn)
+        no_truck = [r["name"] for r in conn.execute("SELECT id, name FROM drivers ORDER BY name")
+                    if r["id"] not in assigned and r["id"] != d["id"]]
         today, since = _today(), _since()
         rows = conn.execute(
             "SELECT * FROM fuel_movements WHERE moved_at>=? AND "
@@ -437,7 +441,7 @@ def driver_load_info(token: str):
         m["can_delete"] = r["reported_by"] == "נהג" and r["driver_id"] == d["id"]
         moves.append(m)
     return {"status": "ok", "name": d["name"], "truck": mine["name"], "truck_id": tid, "products": PRODUCTS,
-            "stock": stock, "tanks": tanks, "trucks": others, "today": moves, "delivered_today": delivered,
+            "stock": stock, "tanks": tanks, "trucks": others, "no_truck_drivers": no_truck, "today": moves, "delivered_today": delivered,
             "date_today": today, "min_date": since, "back_days": BACK_DAYS}
 
 
@@ -514,9 +518,9 @@ def inventory_overview():
         delivered = _truck_deliveries(conn, today, today)
         # נהגים שסיפקו היום בלי משאית משויכת — האספקה שלהם לא יורדת מאף משאית
         assigned = _driver_trucks(conn)
-        unassigned = sorted({r["name"] for r in conn.execute(
-            "SELECT DISTINCT d.id, d.name FROM orders o JOIN drivers d ON d.id=o.driver_id "
-            "WHERE o.status='הושלם' AND o.order_date>=?", (_start(conn),)) if r["id"] not in assigned})
+        unassigned = [r["name"] + (f" (מס׳ משאית בלשונית נהגים: {r['truck_number']})" if r["truck_number"] else "")
+                      for r in conn.execute("SELECT id, name, truck_number FROM drivers ORDER BY name")
+                      if r["id"] not in assigned]
         loaded = {}
         for r in conn.execute("SELECT dst_id, product, quantity FROM fuel_movements "
                               "WHERE dst_type='truck' AND src_type<>'count' AND moved_at>=?", (today,)):

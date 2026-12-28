@@ -186,6 +186,12 @@
       $('place-label').textContent = 'לאן פרקת? (משאית אחרת או מיכל במגרש)';
     }
     chipRow($('places'), places, pick.place, v => { pick.place = v; render(); });
+    (info.no_truck_drivers || []).forEach(name => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'chip'; b.disabled = true;
+      b.textContent = `🚛 ${name} — אין משאית משויכת, פנה למשרד`;
+      $('places').append(b);
+    });
     if (!places.length) $('places').innerHTML = '<span class="hint">אין משאיות או מיכלים אחרים במערכת</span>';
     if (!pick.product) pick.product = info.products[0];
     const tank = tankOf(pick.place);

@@ -1380,7 +1380,7 @@ async function loadInventory() {
   const r = await fetch('/api/inventory');
   _inv = await r.json();
   document.getElementById('inv-start').innerHTML = `אספקות נספרות מ-${invDate(_inv.start)} · כדאי להתחיל בספירת מלאי לכל משאית ומיכל` +
-    (_inv.unassigned_drivers.length ? `<div style="color:#b45309;font-weight:600">⚠️ לא משויכים למשאית (האספקות שלהם לא נספרות): ${_inv.unassigned_drivers.map(invEsc).join(', ')} — לשייך בניהול צי מכליות</div>` : '');
+    (_inv.unassigned_drivers.length ? `<div style="color:#b45309;font-weight:600">⚠️ נהגים בלי משאית ב"ניהול צי מכליות" — הם לא מופיעים בהעברות בין משאיות והאספקות שלהם לא נספרות: ${_inv.unassigned_drivers.map(invEsc).join(', ')}. לשייך: ניהול צי מכליות ← עריכת המשאית ← נהג קבוע</div>` : '');
   const sel = document.getElementById('inv-tank-product');
   if (!sel.options.length) sel.innerHTML = _inv.products.map(p => `<option>${invEsc(p)}</option>`).join('');
   const movSel = document.getElementById('inv-mov-driver');
