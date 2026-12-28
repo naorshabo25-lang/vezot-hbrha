@@ -442,6 +442,9 @@
       <!-- שורת KPIs -->
       <div id="home-stats" style="display:grid;grid-template-columns:repeat(6,1fr);gap:12px;margin-bottom:20px"></div>
 
+      <!-- אספקה: היום, לפי נהג, ומתחילת החודש -->
+      <div id="home-delivered" class="card" style="margin-bottom:16px;padding:14px 18px"></div>
+
       <!-- גריד ראשי -->
       <div style="display:grid;grid-template-columns:1fr 1fr 220px;gap:14px;align-items:start">
 
@@ -1314,6 +1317,62 @@ function parseQty(str) {
   return parseInt(clean) || 0;
 }
 
+function deliveredQty(o) {
+  return parseQty(o.actual_quantity) || parseQty(o.quantity);
+}
+
+// כמות שסופקה היום (סה"כ ולפי נהג) ומתחילת החודש עד היום — רק הזמנות שהושלמו
+function renderDelivered(orders) {
+  const today = localISODate(0);
+  const monthStart = today.slice(0, 8) + '01';
+  const done = orders.filter(o => o.status === 'הושלם');
+  const todayDone = done.filter(o => o.order_date === today);
+  const monthDone = done.filter(o => o.order_date >= monthStart && o.order_date <= today);
+  const sum = list => list.reduce((s, o) => s + deliveredQty(o), 0);
+  const noQty = list => list.filter(o => !parseQty(o.actual_quantity)).length;
+  const num = n => n.toLocaleString('he-IL');
+
+  const byDriver = {};
+  todayDone.forEach(o => {
+    const name = o.driver_name || 'ללא נהג';
+    byDriver[name] = byDriver[name] || { liters: 0, orders: 0 };
+    byDriver[name].liters += deliveredQty(o);
+    byDriver[name].orders++;
+  });
+  // נהגים שיש להם הזמנות היום ועוד לא סיפקו — מופיעים עם 0
+  orders.filter(o => o.order_date === today && o.status !== 'בוטל' && o.driver_name)
+        .forEach(o => { byDriver[o.driver_name] = byDriver[o.driver_name] || { liters: 0, orders: 0 }; });
+  const open = orders.filter(o => o.order_date === today && o.status !== 'הושלם' && o.status !== 'בוטל').length;
+
+  const box = (title, value, sub, color) => `
+    <div style="flex:1;min-width:170px;background:${color};border-radius:12px;padding:12px 14px;color:#fff">
+      <div style="font-size:0.72em;opacity:0.8;font-weight:700">${title}</div>
+      <div style="font-size:1.6em;font-weight:800;line-height:1.2;font-variant-numeric:tabular-nums">${value}</div>
+      <div style="font-size:0.72em;opacity:0.85">${sub}</div>
+    </div>`;
+  const drivers = Object.entries(byDriver).sort((a, b) => b[1].liters - a[1].liters).map(([name, d]) => `
+    <div style="display:flex;justify-content:space-between;gap:10px;padding:6px 10px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0">
+      <span style="font-weight:700;color:#1e293b">${name}</span>
+      <span style="font-weight:800;color:#15803d;font-variant-numeric:tabular-nums">${num(d.liters)} ל'
+        <span style="font-weight:500;color:#94a3b8;font-size:0.85em">· ${d.orders} הזמנות</span></span>
+    </div>`).join('');
+  const warn = noQty(monthDone)
+    ? `<div style="font-size:0.72em;color:#b45309;margin-top:8px">⚠️ ${noQty(monthDone)} הזמנות החודש נסגרו בלי כמות בפועל — נספרה הכמות שהוזמנה</div>` : '';
+
+  document.getElementById('home-delivered').innerHTML = `
+    <div style="font-size:0.8em;font-weight:700;color:#374151;margin-bottom:10px">⛽ אספקה בפועל</div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:stretch">
+      ${box('סופק היום', `${num(sum(todayDone))} ל'`, `${todayDone.length} הזמנות הושלמו${open ? ` · ${open} עוד פתוחות` : ''}`, 'linear-gradient(135deg,#059669,#047857)')}
+      ${box('מתחילת החודש עד היום', `${num(sum(monthDone))} ל'`, `${monthDone.length} הזמנות · מ-1/${+today.slice(5, 7)} עד ${+today.slice(8)}/${+today.slice(5, 7)}`, 'linear-gradient(135deg,#0f766e,#115e59)')}
+      <div style="flex:2;min-width:260px">
+        <div style="font-size:0.72em;font-weight:700;color:#64748b;margin-bottom:6px">היום לפי נהג</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px">
+          ${drivers || '<div style="color:#94a3b8;font-size:0.85em">אין הזמנות היום</div>'}
+        </div>
+      </div>
+    </div>${warn}`;
+}
+
 async function loadHome() {
   const res = await fetch('/api/orders');
   const orders = await res.json();
@@ -1334,7 +1393,7 @@ async function loadHome() {
     let liters = 0;
     mo.forEach(o => {
       if (c[o.status] !== undefined) c[o.status]++;
-      if (o.status === 'הושלם') liters += parseQty(o.quantity);
+      if (o.status === 'הושלם') liters += deliveredQty(o);
     });
     return { counts: c, liters };
   };
@@ -1360,12 +1419,13 @@ async function loadHome() {
 
   document.getElementById('home-stats').innerHTML =
     renderStatRow(thisMonth, fmtMonthLabel(thisMonth));
+  renderDelivered(orders);
 
   // byDriver — רק החודש הנוכחי
   const byDriver = {};
   orders.filter(o => (o.order_date||'').slice(0,7) === thisMonth).forEach(o => {
     if (o.status === 'הושלם') {
-      const qty  = parseQty(o.quantity);
+      const qty  = deliveredQty(o);
       const name = o.driver_name || 'ללא נהג';
       if (!byDriver[name]) byDriver[name] = { orders: 0, liters: 0 };
       byDriver[name].orders++;
