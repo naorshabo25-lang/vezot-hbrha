@@ -354,7 +354,7 @@ def driver_load_message(driver_id: int) -> tuple[str, str]:
     if stock is None:
         return ("⚠️ עוד לא שויכה לך משאית במערכת — המשרד צריך לשייך אותך למשאית בניהול צי מכליות.", url)
     return (f"⛽ *המלאי במשאית שלך כרגע:*\n{stock_text(stock)}\n\n"
-            "לעדכון העמסה (ממיכל במגרש, ממשאית אחרת או מהמסוף) או פריקה למיכל — לחץ על הכפתור 👇", url)
+            "לעדכון העמסה (ממיכל במגרש, ממשאית אחרת או מהמסוף) או פריקה והעברה למשאית אחרת / למיכל — לחץ על הכפתור 👇", url)
 
 
 def send_load_button(phone: str, driver_id: int, text: str = None) -> bool:
@@ -459,8 +459,8 @@ def driver_load_submit(token: str, body: dict = Body(...)):
             src, dst = src, me
         elif action == "unload":
             dst = _parse_place(body.get("target"))
-            if dst[0] != "tank":
-                raise HTTPException(status_code=400, detail="נא לבחור מיכל")
+            if dst[0] not in ("tank", "truck") or dst == me:
+                raise HTTPException(status_code=400, detail="נא לבחור לאן פרקת")
             src = me
         else:
             raise HTTPException(status_code=400, detail="נא לבחור העמסה או פריקה")
@@ -469,8 +469,20 @@ def driver_load_submit(token: str, body: dict = Body(...)):
         cert = str(body.get("cert_number") or "").strip()
         if not cert:
             raise HTTPException(status_code=400, detail="נא להזין מספר תעודה")
+        moved_at = _driver_moved_at(body.get("date"))
+        if src[0] == "truck" and dst[0] == "truck":
+            # העברה בין משאיות יכולה להיות מדווחת משני הצדדים — רק פעם אחת נרשמת
+            dup = conn.execute(
+                "SELECT m.*, d.name AS reporter FROM fuel_movements m LEFT JOIN drivers d ON d.id=m.driver_id "
+                "WHERE m.src_type='truck' AND m.src_id=? AND m.dst_type='truck' AND m.dst_id=? AND m.product=? "
+                "AND substr(m.moved_at,1,10)=? AND (m.quantity=? OR (m.cert_number<>'' AND m.cert_number=?))",
+                (src[1], dst[1], product, moved_at[:10], qty, cert)).fetchone()
+            if dup:
+                raise HTTPException(status_code=400, detail=(
+                    f"ההעברה הזו כבר דווחה ({fmt(dup['quantity'])} ל', תעודה {dup['cert_number'] or '—'}"
+                    f"{', על ידי ' + dup['reporter'] if dup['reporter'] else ''}). אין צורך לדווח שוב."))
         mid = add_movement(conn, src, dst, product, qty, str(body.get("note") or "").strip(),
-                           reported_by="נהג", driver_id=d["id"], moved_at=_driver_moved_at(body.get("date")),
+                           reported_by="נהג", driver_id=d["id"], moved_at=moved_at,
                            cert_number=cert)
         stock = truck_stock(conn, tid)
     return {"ok": True, "id": mid, "product": product, "quantity": qty, "stock": stock}

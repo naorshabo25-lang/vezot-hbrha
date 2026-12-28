@@ -172,22 +172,22 @@
   }
 
   function render() {
-    chipRow($('action'), [['load', '⬇️ העמסה למשאית'], ['unload', '⬆️ פריקה למיכל']], pick.action, v => {
+    chipRow($('action'), [['load', '⬇️ העמסה למשאית'], ['unload', '⬆️ פריקות והעברות בין משאיות']], pick.action, v => {
       pick.action = v; pick.place = ''; render();
     });
     const tanks = info.tanks.map(t => ['tank:' + t.id, `🛢️ ${t.name} (${t.product})`]);
-    let places = tanks;
+    const trucks = info.trucks.map(t => ['truck:' + t.id, `🚛 ${t.name}`]);
+    let places;
     if (pick.action === 'load') {
-      places = [...tanks, ['terminal', '🏭 מסוף / חברת דלק'], ...info.trucks.map(t => ['truck:' + t.id, `🚛 ${t.name}`])];
+      places = [...tanks, ['terminal', '🏭 מסוף / חברת דלק'], ...trucks];
       $('place-label').textContent = 'מאיפה העמסת?';
     } else {
-      $('place-label').textContent = 'לאיזה מיכל פרקת?';
+      places = [...trucks, ...tanks];
+      $('place-label').textContent = 'לאן פרקת? (משאית אחרת או מיכל במגרש)';
     }
-    if (!places.length) places = [];
     chipRow($('places'), places, pick.place, v => { pick.place = v; render(); });
-    if (pick.action === 'unload' && !tanks.length) {
-      $('places').innerHTML = '<span class="hint">לא הוגדרו מיכלי מגרש במערכת</span>';
-    }
+    if (!places.length) $('places').innerHTML = '<span class="hint">אין משאיות או מיכלים אחרים במערכת</span>';
+    if (!pick.product) pick.product = info.products[0];
     const tank = tankOf(pick.place);
     if (tank) pick.product = tank.product;
     $('product-field').style.display = tank ? 'none' : '';
@@ -220,7 +220,7 @@
       const title = document.createElement('div');
       const loadedHere = m.dst_type === 'truck' && m.dst_id === info.truck_id;
       title.textContent = m.kind === 'ספירה' ? 'תיקון לפי ספירה במשרד'
-        : loadedHere ? `העמסה מ${m.src_label}` : `${m.kind === 'העמסה' ? 'העברה' : m.kind} ל${m.dst_label}`;
+        : loadedHere ? `העמסה מ${m.src_label}` : `${m.kind === 'העמסה' ? 'העברה' : m.kind === 'פריקה למיכל' ? 'פריקה' : m.kind} ל${m.dst_label}`;
       const small = document.createElement('small');
       const day = m.moved_at.slice(0, 10);
       small.textContent = `${dayLabel(day)}${day === info.date_today ? ' ' + m.moved_at.slice(11, 16) : ''} · ${m.product}${m.cert_number ? ' · תעודה ' + m.cert_number : ''}${m.note ? ' · ' + m.note : ''}`;
@@ -264,7 +264,7 @@
     const fail = msg => { err.textContent = msg; err.style.display = 'block'; ok.style.display = 'none'; };
     err.style.display = 'none';
     const quantity = $('quantity').value.replace(/,/g, '').trim();
-    if (!pick.place) return fail(pick.action === 'load' ? 'נא לבחור מאיפה העמסת' : 'נא לבחור מיכל');
+    if (!pick.place) return fail(pick.action === 'load' ? 'נא לבחור מאיפה העמסת' : 'נא לבחור לאן פרקת');
     if (!pick.product) return fail('נא לבחור מוצר');
     if (!(Number(quantity) > 0)) return fail('נא להזין כמות בליטרים');
     if (!$('cert').value.trim()) return fail('נא להזין מספר תעודה');
@@ -275,7 +275,7 @@
       const r = await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const res = await r.json().catch(() => ({}));
       if (!r.ok) return fail(typeof res.detail === 'string' ? res.detail : 'שגיאה בשמירה, נסה שוב');
-      ok.textContent = `✅ נשמר (${dayLabel(pick.date)}): ${pick.action === 'load' ? 'העמסה' : 'פריקה'} ${num(res.quantity)} ל' ${res.product}. אפשר לדווח העמסה נוספת.`;
+      ok.textContent = `✅ נשמר (${dayLabel(pick.date)}): ${pick.action === 'load' ? 'העמסה' : pick.place.startsWith('truck:') ? 'העברה למשאית' : 'פריקה למיכל'} ${num(res.quantity)} ל' ${res.product}. אפשר לדווח העמסה נוספת.`;
       ok.style.display = 'block';
       $('quantity').value = ''; $('note').value = ''; $('cert').value = '';
       pick.place = ''; pick.date = '';
